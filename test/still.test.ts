@@ -10,10 +10,14 @@ const session = (secs: number, again: number): Got[] => Array.from({ length: sec
 describe('what a still screen costs', () => {
   it('tells the clock from the same picture sent again', () => {
     const r = traffic(session(31, 8));
-    expect(r.settled).toEqual({ seconds: 15, kbps: 68, fps: 10, changed: { fps: 1 + 1, kbps: 4 }, sentAgain: { fps: 8, kbps: 64 } });
-    expect(r.perSecondKbps).toEqual(Array(30).fill(68)); expect(r.keyFramesAfterFirst).toBe(0);
+    expect(r.settled).toEqual({ seconds: 15, kbps: 68, fps: 10, keyFrames: 0, changedOrOwed: { fps: 1 + 1, kbps: 4 }, sentAgain: { fps: 8, kbps: 64 } });
+    expect(r.perSecondKbps).toEqual(Array(30).fill(68));
+  });
+  it('counts a key frame only once it is settled', () => {
+    const got = session(31, 8); got[3]!.key = true; expect(traffic(got).settled!.keyFrames).toBe(0);
+    got.find((f) => f.pts >= 5000 + 20_000)!.key = true; expect(traffic(got).settled!.keyFrames).toBe(1);
   });
   it('has nothing to say about a session that is too short, or empty', () => {
-    expect(traffic(session(10, 3)).settled).toBeNull(); expect(traffic([])).toEqual({ perSecondKbps: [], keyFramesAfterFirst: 0, settled: null });
+    expect(traffic(session(10, 3)).settled).toBeNull(); expect(traffic([])).toEqual({ perSecondKbps: [], settled: null });
   });
 });
