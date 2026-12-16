@@ -4,6 +4,7 @@
 const now = () => performance.timeOrigin + performance.now();
 let session = null, frames = [], ts = {}, info = {}, errors = [], states = [], tImport = 0, tCall = 0;
 
+const extra = (t) => { try { return { commit: JSON.parse(t || '{}').mestra_commit }; } catch { return {}; } };
 window.perf = {
   /** Start a session. Resolves with the first-frame timing, or rejects with the viewer's error code. */
   async start(cfg) {
@@ -63,6 +64,6 @@ window.perf = {
       requestAnimationFrame(tick);
     });
   },
-  state() { return { states, errors, info }; },
+  state() { const p = session?.peerInfo; return { states, errors, info: { ...info, host: { version: p?.version, ...extra(p?.platform_additions) } } }; },
   stop() { session?.disconnect(); session = null; },
 };

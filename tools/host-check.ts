@@ -45,6 +45,16 @@ function mint(t: Spec = {}): string {
   return Buffer.concat([p, sig]).toString('base64url');
 }
 
+/** RH_TICKET_FILE=<file>: `watch` uses the ticket in it, made elsewhere, instead of signing one. Never printed; its session is the one it names. */
+function ready(): { wire: string; session: string } | null {
+  const f = process.env.RH_TICKET_FILE; if (!f) return null;
+  const wire = readFileSync(f, 'utf8').trim(), b = Buffer.from(wire, 'base64url');
+  if (!/^[A-Za-z0-9_-]{196}$/.test(wire) || b[0] !== 2) throw new Error('RH_TICKET_FILE holds no ticket');
+  if (!b.subarray(17, 33).equals(Buffer.from(uuid(base.hostId)))) throw new Error('the ticket is for another screen');
+  const left = Number(b.readBigInt64BE(58)) - Date.now() / 1000; if (left < 5) throw new Error(`the ticket has ${Math.floor(left)} s left`);
+  return { wire, session: b.subarray(1, 17).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5') };
+}
+
 // RH_CODECS=vp9 (a comma-separated list, best first): what the sessions offer. Unset: everything in the browser runs, VP9 in the raw ones.
 const codecs = process.env.RH_CODECS?.split(',');
 
@@ -126,7 +136,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
     });
   } finally { await browser.close(); web.close(); }
 }
-const start = (page: Page, mode: 'view' | 'control', only = codecs, session?: string) => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1, ...(session ? { session } : {}) }), mode, ...(only ? { codecs: only } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
+const start = (page: Page, mode: 'view' | 'control', only = codecs, session?: string, given?: string) => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: given ?? mint({ perms: mode === 'control' ? 3 : 1, ...(session ? { session } : {}) }), mode, ...(only ? { codecs: only } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
 async function appLink(file: string): Promise<(r: unknown, base: string, mode: string) => string | null> {
   const { build } = await import('esbuild');
@@ -228,7 +238,7 @@ const commands: Record<string, () => Promise<unknown>> = {
   }),
   /** Watches a view-only session for [seconds] (30), or until the host ends it, and keeps a picture, in <out>/watch/<epoch ms>.jpg, each time the screen changes: what shows over the Player, and for how long. */
   watch: () => withPage(async (open) => {
-    const secs = Number(arg ?? '30'), session = randomUUID(), { page, close } = await open(); await start(page, 'view', codecs, session); console.log(JSON.stringify({ session, login: Date.now() })); mkdirSync(`${out}/watch`, { recursive: true });
+    const given = ready(), secs = Number(arg ?? '30'), session = given?.session ?? randomUUID(), { page, close } = await open(); await start(page, 'view', codecs, session, given?.wire); console.log(JSON.stringify({ session, login: Date.now() })); mkdirSync(`${out}/watch`, { recursive: true });
     const kept: { t: number; diff: number; jpg: string }[] = await page.evaluate((ms) => new Promise<any>((done) => {
       const from = document.getElementById('screen') as HTMLCanvasElement, c = document.createElement('canvas'), rows: any[] = [], t0 = performance.now(); c.width = 128; c.height = 96;
       const x = c.getContext('2d', { willReadFrequently: true })!; let last: Uint8ClampedArray | null = null;
@@ -242,7 +252,7 @@ const commands: Record<string, () => Promise<unknown>> = {
     for (const k of kept) writeFileSync(`${out}/watch/${Math.round(k.t)}.jpg`, Buffer.from(k.jpg, 'base64'));
     const st = await page.evaluate(() => (window as any).perf.state()); await page.evaluate(() => (window as any).perf.stop()); await close();
     const last = st.states.at(-1) ?? [];
-    return { secs, session, codec: st.info.codec, open: last[1], closed: last[1] === 'closed' ? { reason: last[3] ?? last[2] } : null, states: st.states.map((x: any[]) => x.slice(1)), pictures: kept.map((k) => [Math.round(k.t), Math.round(k.diff * 10) / 10]) };
+    return { secs, session, host: st.info.host, codec: st.info.codec, open: last[1], closed: last[1] === 'closed' ? { reason: last[3] ?? last[2] } : null, states: st.states.map((x: any[]) => x.slice(1)), pictures: kept.map((k) => [Math.round(k.t), Math.round(k.diff * 10) / 10]) };
   }),
   /** Move sent by a control session to the new position seen by a second, view-only session. Includes the host's own 33 ms polls and the way back. */
   input: async () => {
