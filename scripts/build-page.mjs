@@ -96,10 +96,12 @@ if (hostRepo) {
   if (!hostVersion) die('--host-version is needed: the version the host reports to the viewer');
   // The host source is the upstream project plus ours: upstream's tests and translations are full of example LAN addresses, so addresses and user@address are
   // checked only through the private list (the operator's own ranges); everything else is scanned as for the viewer.
-  if (!dev) scanPrivate(hostRepo, [], 'the host source archive', ['private IPv4 address', 'ssh command or user@host']);
+  // The relay's own deploy files (deploy/) are not the host, and upstream test fixtures hold made-up keys: neither is archived or scanned.
+  const hostPaths = ['.', ':!deploy', ':!**/tests/data/**'];
+  if (!dev) scanPrivate(hostRepo, hostPaths, 'the host source archive', ['private IPv4 address', 'ssh command or user@host']);
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;
-  if (!dev) archive(hostRepo, [], join(out, 'source', 'host', `${base}.tar.gz`));
+  if (!dev) archive(hostRepo, hostPaths, join(out, 'source', 'host', `${base}.tar.gz`));
   for (const [src, dst] of [['LICENSE', 'LICENSE.txt'], ['NOTICE', 'NOTICE.txt'], ['mestra-host/NOTICE', 'NOTICE-mestra-host.txt']]) {
     if (existsSync(join(hostRepo, src))) copyFileSync(join(hostRepo, src), join(out, 'source', 'host', `${base}-${dst}`));
   }
