@@ -2,13 +2,13 @@
 // Page side of the perf harness: loads the viewer bundle on demand, as a closed app would, and records everything.
 // All times are epoch ms (performance.timeOrigin + performance.now()) so Node on the same machine can compare them.
 const now = () => performance.timeOrigin + performance.now();
-let session = null, frames = [], ts = {}, info = {}, errors = [], states = [], tImport = 0, tCall = 0;
+let session = null, frames = [], ts = {}, info = {}, errors = [], states = [], host = {}, tImport = 0, tCall = 0;
 
 const extra = (t) => { try { return { commit: JSON.parse(t || '{}').mestra_commit }; } catch { return {}; } };
 window.perf = {
   /** Start a session. Resolves with the first-frame timing, or rejects with the viewer's error code. */
   async start(cfg) {
-    frames = []; ts = {}; info = {}; errors = []; states = [];
+    frames = []; ts = {}; info = {}; errors = []; states = []; host = {};
     tCall = now();                                   // the "click on Start"
     const { connect } = await import('/remote-viewer.js');
     tImport = now();
@@ -22,6 +22,8 @@ window.perf = {
         if (s.frame) { frames.push([now(), s.bytes, s.frame.decodeMs, s.frame.key ? 1 : 0, s.frame.bytes]); if (frames.length === 1) firstResolve(); }
       },
     });
+    // What the host says it is, read in the same turn as the login's answer: its next message about its displays has no version or commit and takes this one's place.
+    { const p = session.peerInfo; host = { version: p.version, ...extra(p.platform_additions) }; }
     await Promise.race([first, session.closed.then((e) => { throw e ?? new Error('closed'); })]);
     const o = info.timeOrigin;
     return { tCall, tImport, importMs: tImport - tCall, tFirstFrame: frames[0][0], clickToFirstFrame: frames[0][0] - tCall, firstDecodeMs: frames[0][2], firstFrameBytes: frames[0][4], firstKey: frames[0][3],
@@ -64,6 +66,6 @@ window.perf = {
       requestAnimationFrame(tick);
     });
   },
-  state() { const p = session?.peerInfo; return { states, errors, info: { ...info, host: { version: p?.version, ...extra(p?.platform_additions) } } }; },
+  state() { return { states, errors, info: { ...info, host } }; },
   stop() { session?.disconnect(); session = null; },
 };
