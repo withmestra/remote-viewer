@@ -42,6 +42,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 /* A test build says so on every screen. Release builds never show it. */
 .v-build { position: fixed; left: 8px; bottom: 8px; z-index: 50; pointer-events: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--rv-warn-bg); color: var(--rv-warn); border: 1px solid var(--rv-warn-line); }
 .v-build[hidden] { display: none; }
+@media (max-width: 640px) { .v-build { bottom: 38px; } } /* clear of the footer line */
 .v-name span { display: block; font-size: 13px; color: var(--rv-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .v-tools { display: flex; align-items: center; gap: 8px 12px; flex: none; }
 #end, #cancel { order: 5; }
