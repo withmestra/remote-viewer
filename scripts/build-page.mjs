@@ -46,9 +46,10 @@ copyFileSync(arg('--theme') ?? 'page/theme.css', join(out, 'theme.css'));
 // Theme assets only (fonts, logos, their licence texts): never the scripts or notes that sit beside them.
 const extra = arg('--theme-files'); if (extra) for (const f of readdirSync(extra)) if (f !== 'theme.css' && ['.woff2', '.woff', '.svg', '.png', '.txt'].includes(extname(f))) copyFileSync(join(extra, f), join(out, f));
 
-// What the published source holds: only what the licence needs to rebuild this page. Everything is exported from the committed tree
+// What the published source holds: every tracked file (the AGPL counts build scripts, demo and check programs and the benchmarks as source too, and a list of
+// folders would quietly leave out the next one). Everything is exported from the committed tree
 // (git archive: no history, no .git), never from a working copy.
-const SOURCE_PATHS = ['LICENSE', 'NOTICE', 'README.md', 'package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', '.node-version', 'src', 'page', 'scripts', 'proto', 'docs', 'test', 'e2e'];
+const SOURCE_PATHS = ['.'];
 /** Fails the build when `repo` (a committed tree) holds anything private. Binary files are skipped. */
 function scanPrivate(repo, paths, label, skip = []) {
   const hits = [];
@@ -104,8 +105,9 @@ if (hostRepo) {
   if (!hostVersion) die('--host-version is needed: the version the host reports to the viewer');
   // The host source is the upstream project plus ours: upstream's tests and translations are full of example LAN addresses, so addresses and user@address are
   // checked only through the private list (the operator's own ranges); everything else is scanned as for the viewer.
-  // The relay's own deploy files (deploy/) are not the host, and upstream test fixtures hold made-up keys: neither is archived or scanned.
-  const hostPaths = ['.', ':!deploy', ':!**/tests/data/**'];
+  // The host's own deploy/ (its install script, installer spec and installer tests) is source and goes in. Only upstream's test fixtures are left out: they hold made-up
+  // TLS keys, are public upstream, and nothing builds or runs the host from them.
+  const hostPaths = ['.', ':!**/tests/data/**'];
   if (!dev) scanPrivate(hostRepo, hostPaths, 'the host source archive', ['private IPv4 address', 'ssh command or user@host']);
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;

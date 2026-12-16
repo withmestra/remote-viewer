@@ -84,3 +84,7 @@ real cursor read back through a terminal connection). Output in `.scratch/proof/
 Viewer capacity without a screen (needs Chrome and ffmpeg): `node perf/local-rig.mjs` streams real H.264 from a fake host
 at 30 and 60 fps into the built bundle and prints decoded and painted frame rates, decode time and main-thread load
 (`perf/README.md`).
+
+## Release
+
+This repository's history must never be pushed or published: older commits hold private details. A release is the source archive `scripts/build-page.mjs` writes (a history-free export of the committed files), never the repository itself.
