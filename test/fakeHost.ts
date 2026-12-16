@@ -19,6 +19,10 @@ export class FakeHost {
   /** What the real host does: take H.265 if offered. */
   greedyH265 = true;
   received: hbb.Message[] = [];
+  /** Every close_reason the viewer sent on the session connection, in order (a viewer that ended the session itself sends one; a drop sends none). */
+  closeReasons: string[] = [];
+  /** 'reason' when a close reason arrived and 'closed' when a session socket closed, in order: the reason must come first. */
+  events: string[] = [];
   rendezvous: hbb.RendezvousMessage[] = [];
   logins: hbb.ILoginRequest[] = [];
   sockets = new Set<WsSocket>();
@@ -134,7 +138,7 @@ export class FakeHost {
           if (!pw.equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
         }
         send({ login_response: { peer_info: { username: 'mestra', hostname: this.hostname, version: this.hostVersion, ...(this.hostCommit ? { platform_additions: JSON.stringify({ mestra_commit: this.hostCommit }) } : {}), platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
-        stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
+        stage = 'live'; this.live.add(send); ws.on('close', () => { this.live.delete(send); this.events.push('closed'); });
         if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
         };
         if (this.loginDelayMs > 0) setTimeout(answer, this.loginDelayMs); else answer();
@@ -143,6 +147,7 @@ export class FakeHost {
       if (stage === 'live') {
         if (m.misc?.option?.disable_keyboard) this.ignoreInput = m.misc.option.disable_keyboard === hbb.OptionMessage.BoolOption.Yes;
         if (this.ignoreInput && (m.key_event || m.mouse_event)) { this.ignored.push(m); return; }
+        if (m.misc?.close_reason) { this.closeReasons.push(m.misc.close_reason); this.events.push('reason'); }
         this.received.push(m);
         if (m.misc?.refresh_video && this.refreshAnswers-- > 0) {
           const sd = this.logins.at(-1)?.option?.supported_decoding;

@@ -498,6 +498,19 @@ if (MODE === 'shots') {
     ok(await p.locator('#switcher:not([hidden])').count() === 0, 'S3 a dropped connection removes the switcher bar');
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `S3 threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+  // The host is told when the viewer ends the session itself, once and before the connection closes; a drop sends nothing.
+  try {
+    for (const how of ['End', 'tab', 'drop'] as const) {
+      const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+      if (how === 'End') { await p.click('#end'); await p.click('[data-act=confirm-end], [data-act=end-now], #card [data-act=end]').catch(() => {}); }
+      else if (how === 'tab') await p.close({ runBeforeUnload: true });
+      else for (const s of [...r.host.sockets]) (s as any).terminate();
+      await new Promise((x) => setTimeout(x, 700));
+      const want = how === 'drop' ? [] : ['Closed by the viewer'];
+      ok(JSON.stringify(r.host.closeReasons) === JSON.stringify(want) && (how === 'drop' || r.host.events[0] === 'reason'), `Close reason (${how}): ${JSON.stringify(r.host.closeReasons)} ${how === 'drop' ? 'none sent on a drop' : 'sent once, before the connection closed'}`);
+      await ctx.close().catch(() => {}); await r.close();
+    }
+  } catch (e) { ok(false, `Close reason threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
   // Keyboard only: the Shortcuts menu opens from the keyboard, items are reached by Tab and run by Enter, Escape closes it and the picture has the keyboard again.
   try {
     const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');

@@ -63,7 +63,10 @@ connecting (the allowance is for a fast laptop clock; the screen enforces the re
 * Add `hostKey` (the broker's `hostKey`), and `ends`, `limit`, `name`, `org`, `approval`, `idle`, `back` as above. `session` is the session id.
 * `viewerUrl` (the page's address) is the page's origin with `/` and no fragment.
 * Open with `noopener`. Keep the "blocked tab" fallback.
-* The page never calls the server: when the person presses End, or the page ends the session at `ends`/`idle`, it only disconnects from the screen. The server must close the session
+* The page never calls the server: when the person presses End, or the page ends the session at `ends`/`idle`, it only disconnects from the screen. Just before it closes the
+  session's connection it sends the host one `misc.close_reason` with the fixed text "Closed by the viewer" (never anything the person typed), so the host can tell a viewer that
+  ended the session (End, `ends`, idle, a closed or reloaded tab) from a dropped connection. It is sent once, never after a drop or a failure, and never on a connection that
+  is not connected. The server must close the session
   record from the host's report (otherwise the screen stays "in use"/`session_open` until the record times out).
 * Nothing from the link is ever sent to the server by the page; the page does not call the server's API. End/cancel are the host's own
   disconnect (the session record ends when the host reports it).

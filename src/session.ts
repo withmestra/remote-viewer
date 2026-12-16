@@ -136,6 +136,8 @@ export interface Session {
   disconnect(): void;
 }
 
+/** What the host is told when this viewer ends a session: fixed, short (the host cuts reasons at 80 characters). */
+export const VIEWER_CLOSE_REASON = 'Closed by the viewer';
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function browserDecoderDeps(canvas: HTMLCanvasElement | OffscreenCanvas): DecoderDeps {
@@ -293,6 +295,16 @@ export async function connect(o: ConnectOptions): Promise<Session> {
 
   let finished = false;
   let stopWatchdog: (() => void) | null = null;
+  /**
+   * Tells the host this viewer is closing the session itself (End, a limit, idle, a closed tab), so it can tell that from a dropped connection. A fixed short text
+   * (the host cuts it at 80 characters), never anything typed, sent once, before the connection closes, and never when the connection dropped or failed.
+   */
+  let closeSent = false;
+  const sayClosing = () => {
+    if (closeSent || finished || state !== 'connected' || !stream) return;
+    closeSent = true;
+    try { stream.send(encodeMessage({ misc: { close_reason: VIEWER_CLOSE_REASON } })); } catch { /* the link is gone: nothing to tell */ }
+  };
   const finish = (e: ViewerError | null) => {
     if (finished) return;
     finished = true; userClosed = true;
@@ -338,6 +350,10 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     }
     if (!userClosed) finish(new ViewerError('CONNECTION_CLOSED', 'gave up reconnecting'));
   };
+
+  // A closed or reloaded tab is the viewer closing the session too. Keys are let go first so none stays down if the host closes at once.
+  const onLeave = () => { if (state !== 'connected') return; const s = live(); if (s) for (const m of freeKeys()) trySend(s, m); sayClosing(); };
+  if (typeof window !== 'undefined') { window.addEventListener('pagehide', onLeave); window.addEventListener('beforeunload', onLeave); closed.then(() => { window.removeEventListener('pagehide', onLeave); window.removeEventListener('beforeunload', onLeave); }); }
 
   setState('connecting');
   try { await attempt(); } catch (e) { const ve = e instanceof ViewerError ? e : new ViewerError('PROTOCOL', 'connect failed'); finish(ve); throw ve; }
@@ -424,6 +440,6 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       return trySend(s, { misc: { change_display_resolution: { display: peerInfo.current_display ?? 0, resolution: { width: Math.round(width), height: Math.round(height) } } } });
     },
     remoteSize: () => ({ ...remote }),
-    disconnect() { finish(null); },
+    disconnect() { sayClosing(); finish(null); },
   };
 }
