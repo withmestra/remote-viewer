@@ -275,7 +275,9 @@ with the last character of the ticket changed; one character of `details` change
 | Limit | Control session | View session |
 | --- | --- | --- |
 | Maximum length (`limit` / `ends`) | the host ends it; the page also ends it at `ends` | the host ends it; the page also ends it at `ends` |
-| Idle (`idle`) | the host applies it | **the page applies it**: the host cannot tell whether anyone is watching a View session |
+| Idle (`idle`) | the page applies it, and so does a host that has the idle limit (the r8 host does, in Control) | **the page applies it**: the host cannot tell whether anyone is watching a View session |
+
+A host without the idle limit enforces only the maximum length; the page applies idle in both modes either way, so the limit holds with any host.
 
 The page's idle rule, in both modes: after `idle` seconds with no mouse, keyboard, touch or wheel activity **in the viewer tab**, it warns ("Still there?", in the last minute), offers "Stay connected", then
 ends the session. Traffic from the screen never counts as activity, and a hidden tab counts as idle (it gets no input events). The limits run from the login, not from the first picture.

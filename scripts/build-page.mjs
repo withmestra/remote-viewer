@@ -29,6 +29,8 @@ const gitIn = (dir, ...a) => { try { return execFileSync('git', ['-C', dir, ...a
 const state = (dir) => ({ commit: gitIn(dir, 'rev-parse', 'HEAD'), short: gitIn(dir, 'rev-parse', '--short', 'HEAD'), dirty: (gitIn(dir, 'status', '--porcelain') ?? 'x') !== '' });
 const me = state('.');
 if (!dev && (!me.commit || me.dirty)) die(me.commit ? 'the working tree has uncommitted or untracked changes: commit them, so the source archive is exactly what is served (or pass --dev for a working copy)' : 'not a git checkout (pass --dev for a working copy)');
+// The marks: -dev (working copy, `--dev`) and -test (`--test-build`) end the version inside viewer.js. deploy/remote-viewer/publish.sh (hosting branch) relies on them
+// to refuse a dev or test build, and test/releaseConfig.test.ts checks them: do not drop or rename them.
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version + (me.short ? `+${me.short}${me.dirty || dev ? '-dev' : testBuild ? '-test' : ''}` : '+dev');
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 const built = await build({
@@ -113,7 +115,7 @@ if (hostRepo) {
   if (!found.some((f) => /(^|\/)LICEN[CS]E$/.test(f))) die('the host repo has no LICENSE or LICENCE file');
   writeFileSync(join(out, 'source', 'host', `${base}-LICENCES.txt`), found.map((f) => `${'='.repeat(78)}\n${f}\n${'='.repeat(78)}\n${readFileSync(join(hostRepo, f), 'utf8').trim()}\n`).join('\n'));
   const builds = [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-LICENCES.txt` }];
-  writeFileSync(join(out, 'source', 'host', 'versions.txt'), `Published host source, by the version and commit a screen reports (version+commit).\n\n${builds.map((b) => `${b.version}+${b.commit.slice(0, 12)}  commit ${b.commit}  ${b.source || '(not archived in a dev build)'}  ${b.licences}`).join('\n')}\n`);
+  writeFileSync(join(out, 'source', 'host', 'versions.txt'), `Published host source, by the commit a screen reports (platform_additions.mestra_commit, 40 hex digits); version is the host's plain version.\n\n${builds.map((b) => `${b.version}  commit ${b.commit}  ${b.source || '(not archived in a dev build)'}  ${b.licences}`).join('\n')}\n`);
   config.links = { ...config.links, hostBuilds: builds, hostVersions: 'source/host/versions.txt' };
   config.links.hostSource = config.links.hostSource ?? 'source/host/'; config.links.hostLicences = config.links.hostLicences ?? 'source/host/';
 }
@@ -128,4 +130,5 @@ for (const f of readdirSync(out)) if (['.json', '.html', '.css', '.js', '.svg', 
   const t = readFileSync(join(out, f), 'utf8');
   for (const [what, re] of PATTERNS) if (new RegExp(re, 'm').test(t)) die(`${f} holds private details (${what})`);
 }
+if (dev || testBuild || me.dirty) console.log('TEST BUILD, not for release: the page says so, and its version ends -dev or -test.');
 console.log(`${out}/viewer.js ${js.length} bytes, ${gzipSync(js).length} gzipped; total gz ${['viewer.js', 'viewer.css', 'theme.css', 'index.html', 'config.json'].reduce((n, f) => n + gzipSync(readFileSync(join(out, f))).length, 0)}${dev ? ' (dev build: no source archive)' : `; source ${me.short}`}`);

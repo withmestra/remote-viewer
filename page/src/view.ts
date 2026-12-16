@@ -35,6 +35,7 @@ let back: string | null = null;
 export const setBack = (u: string | null) => { back = u; };
 export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   const root = $('root');
+  $('testbuild').hidden = !/-(dev|test)$/.test(__VIEWER_VERSION__);
   // The buttons that are always in the page are wired once, so Cancel works in the state it is shown in.
   if (!wired) { wired = true; $('cancel').onclick = a.cancel; $('end').onclick = a.end; }
   root.dataset.state = v.state;

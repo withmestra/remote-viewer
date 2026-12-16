@@ -41,11 +41,17 @@ export function parseConfig(raw: unknown): Config | null {
   if (!c || typeof c !== 'object' || typeof c.product !== 'string' || !Array.isArray(c.relays) || c.relays.length === 0 || !c.links) return null;
   for (const r of c.relays) if (!r || !wss(r.idUrl) || !wss(r.relayUrl) || !b64(r.serverKey)) return null;
   for (const k of ['viewerSource', 'viewerLicences', 'hostSource', 'hostLicences'] as const) if (typeof c.links[k] !== 'string') return null;
-  if (c.linkKeys !== undefined && (!Array.isArray(c.linkKeys) || c.linkKeys.some((k) => !k || typeof k.id !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(String(k.key))))) return null;
+  if (c.linkKeys !== undefined && (!Array.isArray(c.linkKeys) || c.linkKeys.some((k) => !k || typeof k.id !== 'string' || !isStandardKey(String(k.key))))) return null;
   // Without keys and without the test setting every link would be refused: that is a page that is not set up.
   if (!(c.linkKeys?.length) && c.allowUnsigned !== true) return null;
   if (c.links.hostBuilds !== undefined && (!Array.isArray(c.links.hostBuilds) || c.links.hostBuilds.some((b) => !b || typeof b.version !== 'string' || typeof b.commit !== 'string' || typeof b.source !== 'string' || typeof b.licences !== 'string'))) return null;
   return c as Config;
+}
+
+/** A link key is 32 bytes in the one standard spelling: 43 base64url characters whose last one has its two spare bits zero (decode and encode again gives the same text). */
+export function isStandardKey(k: string): boolean {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(k)) return false;
+  try { return btoa(atob(k.replace(/-/g, '+').replace(/_/g, '/') + '=')).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_') === k; } catch { return false; }
 }
 
 /** What a screen says about the commit it was built from. */
