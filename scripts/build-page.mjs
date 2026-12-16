@@ -54,6 +54,11 @@ const SOURCE_PATHS = ['.'];
 /** Fails the build when `repo` (a committed tree) holds anything private. Binary files are skipped. */
 function scanPrivate(repo, paths, label, skip = []) {
   const hits = [];
+  // File names too, in any letter case: a file named after a listed machine is as private as its contents.
+  let names = '';
+  try { names = execFileSync('git', ['-C', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8', maxBuffer: 1 << 28 }); } catch (e) { die(`private scan of ${label} could not list its files (${e.message})`); }
+  const inScope = excludedBy(paths);
+  for (const f of names.split('\n').filter(Boolean)) { if (inScope(f)) continue; for (const [what, re] of PATTERNS) if (!skip.includes(what) && privateRegExp(re).test(f)) hits.push(`${what} (file name): ${f}`); }
   for (const [what, re] of PATTERNS) {
     if (skip.includes(what)) continue;
     let r = '';
@@ -62,9 +67,23 @@ function scanPrivate(repo, paths, label, skip = []) {
   }
   if (hits.length) die(`${label} would publish private details:\n  ${hits.slice(0, 20).join('\n  ')}${hits.length > 20 ? `\n  ... ${hits.length - 20} more` : ''}`);
 }
+/** A function saying whether a path is left out by the `:!pattern` entries of a pathspec list (the only kinds used: a leading folder, a double-star folder pattern or an exact file). */
+function excludedBy(paths) {
+  const ex = paths.filter((p) => p.startsWith(':!')).map((p) => p.slice(2));
+  const rx = ex.map((g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\u0001').replace(/\/\*\*$/g, '\u0002').replace(/\*/g, '[^/]*').replace(/\u0001/g, '(?:.*/)?').replace(/\u0002/g, '/.*')}(?:/.*)?$`));
+  return (f) => rx.some((r) => r.test(f));
+}
 const archive = (repo, paths, file) => {
   const args = ['-C', repo, 'archive', '--format=tar', 'HEAD', ...(paths.length ? ['--', ...paths] : [])];
-  writeFileSync(file, execFileSync('sh', ['-c', 'git "$@" | gzip -9n', 'sh', ...args], { maxBuffer: 1 << 30 }));
+  const gz = execFileSync('sh', ['-c', 'git "$@" | gzip -9n', 'sh', ...args], { maxBuffer: 1 << 30 });
+  writeFileSync(file, gz);
+  // A `.gitattributes` line with export-ignore drops files from `git archive` silently: the archive must hold exactly the tracked files (less the listed exclusions).
+  const inArchive = new Set(execFileSync('sh', ['-c', 'gzip -dc "$1" | tar -t', 'sh', file], { encoding: 'utf8', maxBuffer: 1 << 29 }).split('\n').filter((f) => f && !f.endsWith('/')));
+  const left = excludedBy(paths);
+  const tracked = execFileSync('git', ['-C', repo, 'ls-tree', '-r', 'HEAD'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean)
+    .map((l) => /^(\d+) (\w+) \w+\t(.*)$/.exec(l)).filter((m) => m && m[1] !== '160000').map((m) => m[3]).filter((f) => !left(f));
+  const missing = tracked.filter((f) => !inArchive.has(f));
+  if (missing.length) die(`the source archive ${file} is missing tracked files (an export-ignore line in a .gitattributes?): ${missing.slice(0, 10).join(', ')}${missing.length > 10 ? ` and ${missing.length - 10} more` : ''}`);
 };
 
 // Licences of everything bundled into viewer.js: esbuild drops the notices from the code, so they are written out whole here.

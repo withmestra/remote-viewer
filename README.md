@@ -87,4 +87,4 @@ at 30 and 60 fps into the built bundle and prints decoded and painted frame rate
 
 ## Release
 
-This repository's history must never be pushed or published: older commits hold private details. A release is the source archive `scripts/build-page.mjs` writes (a history-free export of the committed files), never the repository itself.
+This repository's history must never be pushed or published: older commits hold private details. A release is the source archive `scripts/build-page.mjs` writes, never this repository.

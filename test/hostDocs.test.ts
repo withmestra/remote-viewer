@@ -20,6 +20,22 @@ describe('the host documents must be finished', () => {
   it('a real licence text saying "This code is not included" passes: only our own capitals marker counts', () => {
     for (const t of ['This code is not included in the build.', 'Not Included', 'not included']) for (const f of HOST_DOCS as string[]) expect(hostDocProblems((x: string) => (x === f ? `licence text. ${t}\n` : finished(x))), `${f}: ${t}`).toEqual([]);
   });
+  it('G1: an empty document, white space only, or a bare placeholder stops it', () => {
+    for (const body of ['', '  \n\t\n', 'TODO', 'todo.', ' TBD \n', 'FIXME', 'placeholder'])
+      for (const f of HOST_DOCS as string[]) { const p = hostDocProblems((x: string) => (x === f ? body : finished(x))) as string[]; expect(p.length, `${f}: ${JSON.stringify(body)}`).toBe(1); expect(p[0]).toContain(f); }
+  });
+  it('G1: "to be filled in" split over lines or spaces stops it; NOT INCLUDED too', () => {
+    for (const t of ['to be\nfilled in', 'To  Be\r\nFilled\tIn', 'NOT\nINCLUDED'])
+      for (const f of HOST_DOCS as string[]) expect((hostDocProblems((x: string) => (x === f ? `text ${t} text` : finished(x))) as string[]).length, `${f}: ${JSON.stringify(t)}`).toBe(1);
+  });
+  it('G1: a missing root LICENSE stops it, and the licence lists the page copies in are checked when present', () => {
+    expect(hostDocProblems((x: string) => (x === 'LICENSE' ? null : finished(x)))).toEqual(['LICENSE is missing']);
+    for (const f of ['docs/dependencies-licences.md', 'docs/git-dependency-licences.txt', 'NOTICE', 'mestra-host/NOTICE']) {
+      expect(hostDocProblems((x: string) => (x === f ? '' : finished(x))), f).toEqual([`${f} is empty`]);
+      expect(hostDocProblems((x: string) => (x === f ? 'x to be filled in' : finished(x))), f).toHaveLength(1);
+      expect(hostDocProblems(finished), `${f} may be absent`).toEqual([]);
+    }
+  });
   it('a missing document stops it, naming the file', () => {
     for (const f of HOST_DOCS as string[]) { const p = hostDocProblems((x: string) => (x === f ? null : finished(x))) as string[]; expect(p).toEqual([`${f} is missing`]); }
   });
