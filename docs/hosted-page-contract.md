@@ -35,7 +35,7 @@ worthless; only a ticket from a start that was cancelled, never used, offline or
 | `ticket` | yes | the session ticket exactly as the broker returns it: base64url, no padding, 195 or 196 characters | Single use. The page reads its permission bits and expiry only to choose the controls and to refuse an expired link without connecting; the host enforces it. |
 | `host` | yes | the screen's id on the relay (`hostId` from the broker): 1 to 64 of `A-Z a-z 0-9 _ -` | |
 | `mode` | yes | `view` or `control` | What the person asked for. A ticket without control, or a screen without input, makes the session view only whatever this says. |
-| `hostKey` | **yes** | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | **Required.** A link with no `hostKey`, an empty one (`hostKey=`) or a malformed one is refused ("This link isn't complete") before anything connects: without the pin, whoever can sign for an id on the relay could stand in the middle. (The engine in `src/` keeps it optional for other users; the page does not.) If the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
+| `hostKey` | **yes** | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns for an installed screen (`base64.RawURLEncoding` of the key the host reported when installed) | **Required.** A link with no `hostKey`, an empty one (`hostKey=`) or a malformed one is refused ("This link isn't complete") before anything connects: without the pin, whoever can sign for an id on the relay could stand in the middle. (The engine in `src/` keeps it optional for other users; the page does not.) If the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
 | `relay` | no | the relay's public relay URL (`relayUrl` from the broker), `wss://...` (`ws://` only for `localhost`, `127.0.0.1` or `[::1]`) | A **selector, not an address**. It must equal (ignoring one trailing `/`) the `relayUrl` of an entry in the page's own allow-list (`config.json`, section 4); otherwise the page refuses with "unknown connection point" and sends nothing. Absent: the page's default entry. |
 | `session` | no | the server's session id (UUID) | Display and support only. |
 | `name` | no | the screen's name | Shown in the bar as **unverified text**: control, format and bidirectional characters are removed, whitespace is folded and it is cut to 80 characters. **The name is not proof of anything**: the link is not signed, so anyone who can make a valid link for their own screen can put any name on it. The page therefore shows, beside it, what the screen itself reports ("Screen reports: ..."). Do not rely on `name` or `org` to tell people which screen they are on until the broker signs them. |
@@ -94,8 +94,10 @@ Caddyfile to it (the test relay's Caddyfile is checked by its build script). The
 
 **Source and licences.** The build (`scripts/build-page.mjs`) refuses a dirty git tree, writes `source/viewer.tar.gz` (an export of the committed files the licence needs, no
 git history), `source/LICENSES.txt` (the notice plus the full licence text of every bundled package and the icons) and, with `--host-repo`, the host source for **one exact
-commit** under `source/host/<version>-<commit>.tar.gz` with its licence texts, and lists it in `links.hostBuilds`. The page shows the host source only when the version the
-screen reports matches a `hostBuilds` entry (with its commit); otherwise it says plainly that this page does not hold that version's source. The build also fails when the
+commit** under `source/host/<version>-<commit>.tar.gz` with its licence texts, and lists it in `links.hostBuilds`. The page calls the host source "exact" only when the screen reports the full commit it was built from and that commit equals a `hostBuilds` entry's. The host sends it in
+`peer_info.platform_additions` (a JSON text) as `mestra_commit`: 40 lowercase hex digits, or the word `uncommitted` for a build made from uncommitted changes. `version` stays
+plain (`1.5.5`), because peers read it as numbers. The page accepts nothing but 40 lowercase hex digits; `uncommitted`, a missing, short, upper-case or malformed value
+is never exact, and the page then says plainly that it cannot confirm which source this screen runs, with a link to the published versions. The build also fails when the
 archive holds a private address, ssh detail, key file or any name on the operator's private list (`--deny-names`).
 
 ## 5. Mapping of results
@@ -174,17 +176,17 @@ A signed link carries exactly these fields, and the page reads nothing else from
 | `v` | yes | the number `1` |
 | `host` | yes | the screen's id on the relay, as section 2 |
 | `hostKey` | yes | the host's pinned ed25519 public key, base64url, 43 characters (as section 2): signed, so an impostor cannot swap it |
-| `relay` | yes | the relay's public relay address (`wss://.../ws/relay`); must still equal an entry of the page's allow-list |
+| `relay` | yes | the relay's public relay address (`wss://.../ws/relay`), at most 300 characters; must still equal an entry of the page's allow-list |
 | `mode` | yes | `view` or `control` |
 | `origin` | yes | the viewer page's origin exactly as the browser reports it (`https://remote.example.org`, no path, no trailing slash): a link made for one viewer does not open on another |
 | `ticketHash` | yes | base64url (no padding) of SHA-256 of the ticket's ASCII text: the block belongs to this ticket only |
 | `name`, `org` | no | the screen's and organisation's names, shown as verified |
 | `session` | no | the session id (UUID) |
 | `ends` | no | Unix seconds: the session's hard end |
-| `limit`, `idle`, `approval` | no | seconds: maximum length, idle limit, on-site approval wait (as section 2) |
-| `back` | no | the return address: `https://`; still only used if its origin is in the page's `returnOrigins` |
+| `limit`, `idle`, `approval` | no | seconds: maximum length, idle limit, on-site approval wait (as section 2). `limit` and `idle` up to 86400, `approval` up to 600 |
+| `back` | no | the return address: `https://`, at most 500 characters; still only used if its origin is in the page's `returnOrigins` |
 
-Numbers are JSON integers. Unknown keys are ignored. Any required key missing or malformed refuses the link.
+Numbers are JSON integers. Unknown keys are ignored. Any required key missing or malformed, or any value over the limits above, refuses the whole link.
 
 ### 7.3 The signature
 
@@ -193,8 +195,12 @@ message   = UTF8("mestra-remote-link-v1") || 0x00 || detailsBytes
 signature = Ed25519(secretKey, message)          // RFC 8032, pure Ed25519 (no prehash, no context)
 ```
 
-The domain string `mestra-remote-link-v1` and the zero byte keep this key from ever signing anything else. In Go: `ed25519.Sign(priv, append([]byte("mestra-remote-link-v1\x00"), detailsBytes...))`
+The same key may also sign other things (tickets, shell tickets, host settings), each under its own domain string; `mestra-remote-link-v1` and the zero byte keep those uses apart, so a signature made for one purpose never verifies as another. In Go: `ed25519.Sign(priv, append([]byte("mestra-remote-link-v1\x00"), detailsBytes...))`
 and `ed25519.Verify(pub, sameMessage, sig)`. The page uses `nacl.sign.detached`, which is the same function.
+
+**What a signature proves.** That Mestra registered this name for this screen (and made this link for this ticket, mode and origin). It does not prove that the screen belongs to the person reading it: customers choose their own names, so one customer can send another a validly signed link to its own screen. The page shows the name as registered, not as proof of ownership.
+
+**The test key.** The vectors in 7.5 use a seed that is published here, so anyone can sign with it. A release build refuses a config that lists it, or `allowUnsigned`.
 
 ### 7.4 The page's side (`config.json`)
 

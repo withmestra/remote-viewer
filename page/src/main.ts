@@ -3,11 +3,11 @@ import { fragment, bootAt } from './boot.js'; // must stay the first import: it 
 import { connect, attachCanvasInput, parseTicketInfo, type Session, type ViewerError } from '../../src/index.js';
 import { verifyLink } from './signed.js';
 import { cleanText, consumeFragment, parseFragment, type Link } from './link.js';
-import { backUrl, parseConfig, pickRelay, type Config } from './config.js';
+import { backUrl, hostCommitFrom, parseConfig, pickRelay, type Config } from './config.js';
 import { describe, initial, lengthText, type Ending, type Failure, type Model, type StepName } from './state.js';
-import { draw, setBack, setHostVersion, type Actions } from './view.js';
+import { draw, setBack, setHost, type Actions } from './view.js';
 
-const configP: Promise<Config | null> = fetch('config.json').then((r) => (r.ok ? r.json() : null)).then(parseConfig, () => null);
+const configP: Promise<Config | null> = fetch(new URL('config.json', import.meta.url)).then((r) => (r.ok ? r.json() : null)).then(parseConfig, () => null);
 /** A laptop clock a couple of minutes out must not refuse a good link; the screen enforces the real expiry. */
 const CLOCK_SKEW_MS = 120_000;
 /** No picture this long after the login and the session is ended with a clear message. */
@@ -48,8 +48,10 @@ const actions: Actions = {
   fullscreen() { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); refocus(); },
   size() { m.actual = !m.actual; render(); refocus(); },
   gotIt() { m.hint = false; render(); canvas.focus({ preventScroll: true }); },
-  stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); },
-  licences(open) { m.licences = open; render(); if (!open) document.getElementById('open-lic')?.focus(); },
+  stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); refocus(); },
+  licences(open) { m.licences = open; render(); if (!open) { if (detachInput) refocus(); else document.getElementById('open-lic')?.focus(); } },
+  // The More menu closed (Escape or a click away): focus was handed back to its button or nowhere, so the picture takes it, unless the person moved on to another control.
+  menuClosed() { const a = document.activeElement; if (!a || a === document.body || (a as HTMLElement).dataset?.act === 'more') refocus(); },
   back() { window.close(); setTimeout(() => { const c = document.querySelector('[data-act=back]'); if (c) c.textContent = 'You can close this tab'; }, 300); },
 };
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
@@ -174,7 +176,7 @@ async function start(text: string, first: boolean) {
   m.viewOnly = link.mode === 'control' && !session.capabilities.input;
   m.mode = session.capabilities.input ? 'control' : 'view'; m.clipboard = session.capabilities.clipboard;
   const pi = session.peerInfo;
-  setHostVersion(typeof pi.version === 'string' ? cleanText(pi.version, 60) : '');
+  setHost(typeof pi.version === 'string' ? cleanText(pi.version, 40) : '', hostCommitFrom(pi.platform_additions as string));
   m.screenName = typeof pi.hostname === 'string' && pi.hostname ? cleanText(pi.hostname, 40) : undefined;
   render();
   if (session.capabilities.input) detachInput = attachCanvasInput(canvas, session);
@@ -199,7 +201,7 @@ function restart(text: string) {
   window.clearInterval(timer);
   m = initial();
   link = null; loginAt = 0; approvalAt = 0; userEnded = false; pendingEnding = null; connectedAt = 0; lastActivity = Date.now();
-  setBack(null); setHostVersion('');
+  setBack(null); setHost('', { kind: 'none' });
   if (document.fullscreenElement) void document.exitFullscreen();
   render();
   void start(text, false);

@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { join, extname, dirname, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { headersFile, toCaddy, toNetlify } from '../page/headers.mjs';
+import { releaseConfigProblems } from './test-keys.mjs';
 import { PRIVATE_PATTERNS, denyNames, grepArgs, requireDenyNames } from './private-scan.mjs';
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -18,6 +19,8 @@ const flag = (k) => process.argv.includes(k);
 const die = (msg) => { console.error(`build-page: ${msg}`); process.exit(1); };
 const out = arg('--out') ?? 'dist-page';
 const dev = flag('--dev');
+// A test deployment (unsigned test links, the published test key) is built with --test-build; a release build refuses both.
+const testBuild = flag('--test-build');
 const denyFile = arg('--deny-names') ?? process.env.PRIVATE_DENY_NAMES;
 let denied = [];
 if (!dev) { try { denied = requireDenyNames(denyFile); } catch (e) { die(e.message); } } else denied = denyNames(denyFile);
@@ -26,7 +29,7 @@ const gitIn = (dir, ...a) => { try { return execFileSync('git', ['-C', dir, ...a
 const state = (dir) => ({ commit: gitIn(dir, 'rev-parse', 'HEAD'), short: gitIn(dir, 'rev-parse', '--short', 'HEAD'), dirty: (gitIn(dir, 'status', '--porcelain') ?? 'x') !== '' });
 const me = state('.');
 if (!dev && (!me.commit || me.dirty)) die(me.commit ? 'the working tree has uncommitted or untracked changes: commit them, so the source archive is exactly what is served (or pass --dev for a working copy)' : 'not a git checkout (pass --dev for a working copy)');
-const version = JSON.parse(readFileSync('package.json', 'utf8')).version + (me.short ? `+${me.short}${me.dirty || dev ? '-dev' : ''}` : '+dev');
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version + (me.short ? `+${me.short}${me.dirty || dev ? '-dev' : testBuild ? '-test' : ''}` : '+dev');
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 const built = await build({
   entryPoints: ['page/src/main.ts'], outfile: join(out, 'viewer.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none', metafile: true,
@@ -79,6 +82,7 @@ third += `${'='.repeat(78)}\nIcons\n${'='.repeat(78)}\n${readFileSync('page/LICE
 
 mkdirSync(join(out, 'source'), { recursive: true });
 let config = JSON.parse(readFileSync(arg('--config') ?? 'page/config.example.json', 'utf8'));
+if (!dev && !testBuild) { const bad = releaseConfigProblems(config); if (bad.length) die(`this config cannot be a release build:\n  ${bad.join('\n  ')}`); }
 writeFileSync(join(out, 'source', 'LICENSES.txt'), `${readFileSync('NOTICE', 'utf8').trim()}\n\n${third}`);
 copyFileSync('LICENSE', join(out, 'source', 'LICENSE'));
 if (!dev) {

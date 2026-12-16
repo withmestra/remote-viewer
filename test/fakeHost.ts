@@ -42,8 +42,9 @@ export class FakeHost {
   ignored: hbb.Message[] = [];
   /** The name the screen reports for itself. */
   hostname = 'fake';
-  /** The version text the screen reports (version, or version+commit). */
-  hostVersion = '';
+  /** peer_info.version (plain, as the real host sends it) and platform_additions.mestra_commit ('' = not sent). */
+  hostVersion = '1.5.5';
+  hostCommit = '';
   frame = { data: new Uint8Array([0, 0, 0, 1, 0x65, 1, 2, 3]), key: true, pts: 0 };
   private wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   private uuid = 'uuid-1234';
@@ -128,7 +129,7 @@ export class FakeHost {
           const want = loginHash(this.password, hash.salt, hash.challenge);
           if (!pw.equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
         }
-        send({ login_response: { peer_info: { username: 'mestra', hostname: this.hostname, ...(this.hostVersion ? { version: this.hostVersion } : {}), platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
+        send({ login_response: { peer_info: { username: 'mestra', hostname: this.hostname, version: this.hostVersion, ...(this.hostCommit ? { platform_additions: JSON.stringify({ mestra_commit: this.hostCommit }) } : {}), platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
         stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
         if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
         };

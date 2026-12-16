@@ -48,19 +48,28 @@ export function parseConfig(raw: unknown): Config | null {
   return c as Config;
 }
 
-/** A host reports `<version>` or `<version>+<commit>` (build metadata: the hex commit it was built from). */
-export function splitHostVersion(reported: string): { version: string; commit?: string } {
-  const m = /^(.*?)\+([0-9a-f]{7,40})$/i.exec(reported.trim());
-  return m ? { version: m[1]!, commit: m[2]!.toLowerCase() } : { version: reported.trim() };
+/** What a screen says about the commit it was built from. */
+export type HostCommit = { kind: 'none' } | { kind: 'uncommitted' } | { kind: 'commit'; commit: string };
+
+/**
+ * The host reports its commit in `peer_info.platform_additions` (a JSON text) as `mestra_commit`: 40 lowercase hex digits, or the word `uncommitted` for a build
+ * made from uncommitted changes. The version stays plain ("1.5.5"), because peers read it as numbers. Anything else is "not reported".
+ */
+export function hostCommitFrom(platformAdditions: string): HostCommit {
+  if (typeof platformAdditions !== 'string' || platformAdditions === '') return { kind: 'none' };
+  let o: unknown; try { o = JSON.parse(platformAdditions); } catch { return { kind: 'none' }; }
+  const c = o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>).mestra_commit : undefined;
+  if (c === 'uncommitted') return { kind: 'uncommitted' };
+  return typeof c === 'string' && /^[0-9a-f]{40}$/.test(c) ? { kind: 'commit', commit: c } : { kind: 'none' };
 }
 
-/** The published build for what a screen reports. `exact` only when the screen reports a commit and a published build has that commit. */
-export function hostBuildFor(cfg: Config, reported: string): { build: HostBuild | null; exact: boolean; commit?: string } {
-  const { commit } = splitHostVersion(reported);
-  if (!commit) return { build: null, exact: false };
-  const b = cfg.links.hostBuilds?.find((x) => { const c = x.commit.toLowerCase(); return c.startsWith(commit) || commit.startsWith(c); }) ?? null;
-  return { build: b, exact: b !== null, commit };
+/** The published build for what a screen reports. `exact` only for a reported full commit equal to a published build's; never for "uncommitted" or "not reported". */
+export function hostBuildFor(cfg: Config, hc: HostCommit): { build: HostBuild | null; exact: boolean } {
+  if (hc.kind !== 'commit') return { build: null, exact: false };
+  const b = cfg.links.hostBuilds?.find((x) => x.commit.toLowerCase() === hc.commit) ?? null;
+  return { build: b, exact: b !== null };
 }
+
 /** Where the build puts the source and licences beside the page: used when config.json could not be read. */
 export const DEFAULT_CONFIG: Config = { product: 'Remote', relays: [], links: { viewerSource: 'source/viewer.tar.gz', viewerLicences: 'source/LICENSE', hostSource: 'source/', hostLicences: 'source/' } };
 

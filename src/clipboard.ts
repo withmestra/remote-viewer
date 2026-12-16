@@ -52,15 +52,21 @@ export function zstdDeclaredSize(d: Uint8Array): number | null { return frameHea
  * The declared size of EVERY frame in the data, found by walking the blocks (raw, run-length or compressed) to each frame's end, so a small frame
  * cannot hide a hostile one behind it. Skippable frames are stepped over. null when anything is malformed.
  */
-export function zstdFrameSizes(d: Uint8Array): number[] | null {
+export function zstdFrameSizes(d: Uint8Array, stats?: { steps: number }): number[] | null {
   const sizes: number[] = []; let o = 0;
+  // Every step moves `o` forward by at least 3 bytes and the walk stops at the end of the data; the counter proves it (and is the guard).
+  const step = () => { if (stats) stats.steps++; return !stats || stats.steps <= d.length + 2; };
   while (o < d.length) {
+    if (!step()) return null;
+    const before = o;
     if (d.length >= o + 8 && (d[o]! & 0xf0) === 0x50 && d[o + 1] === 0x2a && d[o + 2] === 0x4d && d[o + 3] === 0x18) {
-      o += 8 + (d[o + 4]! | (d[o + 5]! << 8) | (d[o + 6]! << 16) | (d[o + 7]! * 2 ** 24)); if (o > d.length) return null; continue;
+      // Unsigned: a length with the top bit set must not turn negative and move the walk backwards.
+      o += 8 + (((d[o + 4]! | (d[o + 5]! << 8) | (d[o + 6]! << 16) | (d[o + 7]! << 24)) >>> 0)); if (o > d.length) return null; continue;
     }
     const h = frameHead(d, o); if (!h) return null;
     sizes.push(h.declared); o = h.end;
     for (;;) {
+      if (!step()) return null;
       if (d.length < o + 3) return null;
       const bh = d[o]! | (d[o + 1]! << 8) | (d[o + 2]! << 16); const last = (bh & 1) !== 0; const type = (bh >> 1) & 3; const size = bh >> 3;
       if (type === 3) return null;
@@ -68,6 +74,7 @@ export function zstdFrameSizes(d: Uint8Array): number[] | null {
       if (last) break;
     }
     if (h.checksum) { o += 4; if (o > d.length) return null; }
+    if (o <= before) return null;
     if (sizes.length > 64) return null; // a clipboard is one or two frames; many is an attack
   }
   return sizes.length ? sizes : null;

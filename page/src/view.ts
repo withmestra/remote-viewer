@@ -2,11 +2,11 @@
 // Draws a View (see state.ts) into the static page skeleton. Text only ever goes in with textContent.
 import { ICONS } from './icons.js';
 import type { Card, Model, View } from './state.js';
-import { DEFAULT_CONFIG, hostBuildFor, type Config } from './config.js';
+import { DEFAULT_CONFIG, hostBuildFor, type Config, type HostCommit } from './config.js';
 
 export interface Actions {
   end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; key(k: 'ctrl-alt-del' | 'lock-screen' | 'alt-tab'): void;
-  clipboard(): void; fullscreen(): void; size(): void; gotIt(): void; stay(): void; licences(open: boolean): void; back(): void;
+  clipboard(): void; menuClosed(): void; fullscreen(): void; size(): void; gotIt(): void; stay(): void; licences(open: boolean): void; back(): void;
 }
 const $ = (id: string) => document.getElementById(id)!;
 const NS = 'http://www.w3.org/2000/svg';
@@ -77,6 +77,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
         pop.append(btn('lock-screen', 'quiet sm', 'Lock screen', () => a.key('lock-screen'), 'lock'), btn('alt-tab', 'quiet sm', 'Alt+Tab', () => a.key('alt-tab'), 'keyboard'), btn('ctrl-alt-del', 'quiet sm show-s', 'Ctrl+Alt+Del', () => a.key('ctrl-alt-del'), 'keyboard'));
       }
       if (v.clipboard) pop.append(btn('clipboard', 'quiet sm', 'Send my clipboard', () => { pop.hidePopover?.(); a.clipboard(); }, 'clipboard'));
+      pop.addEventListener('toggle', (e) => { if ((e as Event & { newState?: string }).newState === 'closed') queueMicrotask(a.menuClosed); });
       const more = h('button', { type: 'button', class: 'button secondary icon', 'aria-label': 'More controls', title: 'More controls', popovertarget: 'more', 'data-act': 'more' }, icon('more'));
       t.append(more, pop);
       t.append(btn('fs', 'secondary icon', '', a.fullscreen, 'maximize', { 'aria-label': 'Full screen', title: 'Full screen' }));
@@ -166,17 +167,19 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
   }
   if (opening && c.role === 'dialog') (card.querySelector('button') as HTMLElement | null)?.focus();
 }
-/** The host line. "Exact" is said only when the screen reports the commit it was built from and that commit is published here. */
+/** The host line. "Exact" is said only when the screen reports the full commit it was built from and that commit is published here. */
 function hostLine(cfg: Config, dd: (...k: (Node | string)[]) => HTMLElement, link: (href: string, t: string) => HTMLElement): HTMLElement {
   const name = `${cfg.product} host${hostVersion ? ' ' + hostVersion : ''}`;
   const builds = cfg.links.hostBuilds;
   if (!builds) return dd(`${name} · `, link(cfg.links.hostSource, 'source'), ' · ', link(cfg.links.hostLicences, 'licences'));
   const list = cfg.links.hostVersions ?? cfg.links.hostSource;
-  const r = hostVersion ? hostBuildFor(cfg, hostVersion) : { build: null, exact: false };
+  const r = hostBuildFor(cfg, hostCommit);
   if (r.build) return dd(`${name} · exact source, commit ${r.build.commit.slice(0, 12)} · `, ...(r.build.source ? [link(r.build.source, 'source'), ' · '] : []), link(r.build.licences, 'licences'));
-  if (r.commit) return dd(`${name} · this screen's build (commit ${r.commit.slice(0, 12)}) is not among the published ones. `, link(list, 'Published versions'));
+  if (hostCommit.kind === 'uncommitted') return dd(`${name} · this screen runs a build made from uncommitted changes, so no published source matches it. `, link(list, 'Published versions'));
+  if (hostCommit.kind === 'commit') return dd(`${name} · this screen's build (commit ${hostCommit.commit.slice(0, 12)}) is not among the published ones. `, link(list, 'Published versions'));
   return dd(`${name} · the exact source for this screen can't be confirmed, because it does not report which build it runs. `, link(list, 'Published versions'));
 }
 export let hostVersion = '';
-export const setHostVersion = (v: string) => { hostVersion = v; };
+export let hostCommit: HostCommit = { kind: 'none' };
+export const setHost = (version: string, commit: HostCommit) => { hostVersion = version; hostCommit = commit; };
 declare const __VIEWER_VERSION__: string;

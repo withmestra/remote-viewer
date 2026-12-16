@@ -79,4 +79,19 @@ describe('clipboard limits against a hostile screen', () => {
     expect(zstdFrameSizes(small.subarray(0, 8))).toBeNull();
     expect(zstdFrameSizes(new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x07, 0x00, 0x00]))).toBeNull();
   });
+  // R2-1: a skippable frame whose length has the top bit set must not move the walk backwards.
+  it('the 8-byte message 50 2A 4D 18 F8 FF FF FF is refused, and the walk takes a bounded number of steps', () => {
+    const m = new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 0xf8, 0xff, 0xff, 0xff]); const st = { steps: 0 };
+    expect(zstdFrameSizes(m, st)).toBeNull(); expect(st.steps).toBeLessThanOrEqual(m.length + 2);
+    expect(clipboardText({ format: T, compress: true, content: m })).toBeNull();
+  });
+  it('random, mutated and cut-off inputs always end, in at most one step per byte (counted, not timed)', () => {
+    let seed = 12345; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+    const pieces = [small, hostileFrame(20), new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 9, 9]), new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 0xff, 0xff, 0xff, 0xff]), new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x24, 0x00, 0x00]), new Uint8Array([0x5f, 0x2a, 0x4d, 0x18, 0, 0, 0, 0x80])];
+    for (let i = 0; i < 20000; i++) {
+      const parts: Uint8Array[] = []; for (let k = Math.floor(rnd() * 4); k >= 0; k--) parts.push(pieces[Math.floor(rnd() * pieces.length)]!);
+      const m = cat(...parts).slice(0, Math.floor(rnd() * 40)); for (let j = 0; j < 3; j++) if (m.length && rnd() < 0.6) m[Math.floor(rnd() * m.length)] = Math.floor(rnd() * 256);
+      const st = { steps: 0 }; zstdFrameSizes(m, st); expect(st.steps, `input ${Buffer.from(m).toString('hex')}`).toBeLessThanOrEqual(m.length + 2);
+    }
+  });
 });

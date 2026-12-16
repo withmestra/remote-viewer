@@ -394,6 +394,27 @@ if (MODE === 'shots') {
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `C2 remainder threw: ${(e as Error).message.split('\n')[0]}`); }
 
+  // C2, every button: after each control that leaves the session live in Control, the picture has the keyboard and typing reaches the screen.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 40 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    const onPicture = () => p.evaluate(() => document.activeElement?.id === 'screen');
+    const check = async (label: string) => { await p.waitForTimeout(80); ok(await onPicture() && await typeAndCount(p, r) >= 2, `C2 ${label}: the picture has the keyboard and typing reaches the screen`); };
+    await p.waitForSelector('[data-act=stay]', { timeout: 6000 }).catch(() => {});
+    if (await p.locator('[data-act=stay]').count()) { await p.click('[data-act=stay]'); await check('Stay connected'); } else ok(false, 'C2 the idle warning never showed');
+    const openMore = async () => { if (!(await p.locator('#more:popover-open').count())) await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); };
+    for (const act of ['lock-screen', 'alt-tab'] as const) { await openMore(); await p.click(`#more [data-act=${act}]`); await check(act); }
+    await p.click('[data-act=ctrl-alt-del]:visible'); await check('Ctrl+Alt+Del');
+    await openMore(); await p.click('#more [data-act=size]'); await check('Actual size'); await openMore(); await p.click('#more [data-act=size]'); await check('Fit to window');
+    await openMore(); await p.keyboard.press('Escape'); await check('closing the More menu with Escape');
+    await openMore(); await p.mouse.click(600, 400); await check('closing the More menu with a click away');
+    await p.click('#open-lic'); await p.click('[data-act=close]'); await check('closing Source and licences');
+    await p.click('#open-lic'); await p.keyboard.press('Escape'); await check('closing Source and licences with Escape');
+    await p.click('[data-m=view]'); await p.click('[data-m=control]'); await check('View then Control');
+    await p.click('[data-act=fs]'); await p.waitForFunction(() => document.getElementById('root')!.hasAttribute('data-fs')); await check('full screen'); await p.click('[data-act=leave]'); await p.waitForTimeout(400); await check('Leave full screen');
+    await p.click('#end'); await p.click('[data-act=keep]'); await check('Keep going');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `C2 every button threw: ${(e as Error).message.split('\n')[0]}`); }
+
   // N2: View pressed while a paste waits for the clipboard prompt leaves no key held on the screen, which obeys "ignore input".
   try {
     const r = await rig(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); ctx.setDefaultTimeout(6000);
@@ -407,13 +428,14 @@ if (MODE === 'shots') {
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `N2 threw: ${(e as Error).message.split('\n')[0]}`); }
 
-  // I8: "exact" only when the screen reports the commit it runs and that commit is published.
-  for (const [reported, want] of [['1.5.5+abcdef0123456', /exact source, commit abcdef012345/], ['1.5.5', /can't be confirmed/], ['1.5.5+1111111', /not among the published ones/]] as const) {
+  // I8: "exact" only when the screen reports the full commit it runs (platform_additions.mestra_commit) and that commit is published; "uncommitted" never is.
+  const PUB = 'abcdef0123456789abcdef0123456789abcdef01';
+  for (const [reported, want] of [[PUB, /exact source, commit abcdef012345/], ['', /can't be confirmed/], ['1'.repeat(40), /not among the published ones/], ['uncommitted', /uncommitted changes/]] as const) {
     try {
-      const r = await rig(); r.host.hostVersion = reported; const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p); await p.click('#open-lic'); await waitState(p, 'licences', 5000);
+      const r = await rig(); r.host.hostCommit = reported; const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p); await p.click('#open-lic'); await waitState(p, 'licences', 5000);
       const t = (await p.locator('#card').textContent()) ?? ''; const links = await p.locator('#card a').allTextContents();
-      ok(want.test(t) && (want.source.includes('exact') ? links.includes('source') : links.includes('Published versions')), `I8 a screen reporting "${reported}": ${want.source.replace(/\\/g, '')}`);
-      ok(!/exact source of what is running/.test(t), 'I8 the card does not claim the exact source of what is running');
+      ok(want.test(t) && (want.source.includes('exact') ? links.includes('source') : links.includes('Published versions')), `I8 a screen reporting commit "${reported || 'nothing'}": ${want.source.replace(/\\/g, '')}`);
+      ok(!/exact source of what is running/.test(t) && (reported === PUB || !/exact source, commit/.test(t)), 'I8 no false claim of exact source');
       await ctx.close(); await r.close();
     } catch (e) { ok(false, `I8 ${reported} threw: ${(e as Error).message.split('\n')[0]}`); }
   }
