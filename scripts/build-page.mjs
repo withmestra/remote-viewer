@@ -103,8 +103,8 @@ if (hostRepo) {
   const base = `${hostVersion}-${h.short}`;
   if (!dev) archive(hostRepo, hostPaths, join(out, 'source', 'host', `${base}.tar.gz`));
   // The licence texts the host repo carries, as one file (the page links it): its own licence, its notice and its third-party licences.
-  const found = ['LICENSE', 'LICENCE', 'NOTICE', 'THIRD-PARTY-LICENCES.txt', 'THIRD-PARTY-LICENSES.txt', 'mestra-host/NOTICE'].filter((f) => existsSync(join(hostRepo, f)));
-  if (!found.some((f) => /^LICEN[CS]E$/.test(f))) die('the host repo has no LICENSE or LICENCE file');
+  const found = ['LICENSE', 'LICENCE', 'NOTICE', 'rustdesk/LICENCE', 'rustdesk/THIRD-PARTY-LICENCES.txt', 'docs/dependencies-licences.md', 'docs/git-dependency-licences.txt', 'mestra-host/NOTICE'].filter((f) => existsSync(join(hostRepo, f)));
+  if (!found.some((f) => /(^|\/)LICEN[CS]E$/.test(f))) die('the host repo has no LICENSE or LICENCE file');
   writeFileSync(join(out, 'source', 'host', `${base}-LICENCES.txt`), found.map((f) => `${'='.repeat(78)}\n${f}\n${'='.repeat(78)}\n${readFileSync(join(hostRepo, f), 'utf8').trim()}\n`).join('\n'));
   config.links = { ...config.links, hostBuilds: [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-LICENCES.txt` }] };
   config.links.hostSource = config.links.hostSource ?? 'source/host/'; config.links.hostLicences = config.links.hostLicences ?? 'source/host/';
