@@ -6,6 +6,7 @@
 import { hbb } from './proto.js';
 import { ViewerError } from './errors.js';
 import { WsStream, type WebSocketCtor } from './stream.js';
+import { ticketPasswordBytes } from './ticket.js';
 import { createSealedSymmetricKey, decodeBase64, kxVersionFor, loginHash, openSignedIdPk } from './crypto.js';
 import { decodeMessage, decodeRendezvous, encodeMessage, encodeRendezvous } from './framing.js';
 import { buildSupportedDecoding, type CodecSupport } from './codecs.js';
@@ -13,8 +14,11 @@ import { buildSupportedDecoding, type CodecSupport } from './codecs.js';
 export type Mode = 'view' | 'control';
 export interface HandshakeInput {
   idUrl: string; relayUrl: string; hostId: string; serverKey: string;
-  /** Opaque string put through loginHash. Today a password; later a signed ticket. */
+  /** A password (put through loginHash) or a session ticket (its text goes in LoginRequest.password as raw ASCII). */
   credential: string;
+  credentialKind?: 'password' | 'ticket';
+  /** Ask the screen for text clipboard / file transfer. Only ever true when the ticket's flags (or the page, for a password) allow it. */
+  clipboard?: boolean; fileTransfer?: boolean;
   mode: Mode;
   codecs: Promise<CodecSupport>;
   fps: number;
@@ -29,18 +33,21 @@ export interface HandshakeResult { stream: WsStream; peerInfo: hbb.IPeerInfo; co
 const VERSION = '1.5.5';
 export const CLIENT_NAME = 'mestra-remote-viewer';
 
-export function mapLoginError(text: string): ViewerError {
+export function mapLoginError(text: string, kind: 'password' | 'ticket' = 'password'): ViewerError {
+  // The screen gives one answer for every ticket failure (expired, used, wrong screen, bad signature): it never says which.
+  if (kind === 'ticket' && /refused|ticket|expired|denied/i.test(text)) return new ViewerError('TICKET_REFUSED', 'the screen refused this session ticket');
   if (/wrong password|too many|password/i.test(text)) return new ViewerError('LOGIN_FAILED', 'the host rejected the credential');
   if (/permission/i.test(text)) return new ViewerError('NO_PERMISSION', `host refused: ${text}`);
   return new ViewerError('REFUSED', `host refused: ${text}`);
 }
 
 /** The one place the credential becomes a LoginRequest, so a ticket format only changes this. */
-export function buildLoginRequest(i: { hostId: string; credential: string; mode: Mode; fps: number; quality?: number; hash: { salt: string; challenge: string }; codecs: CodecSupport }): hbb.ILoginRequest {
+export function buildLoginRequest(i: { hostId: string; credential: string; credentialKind?: 'password' | 'ticket'; clipboard?: boolean; fileTransfer?: boolean; mode: Mode; fps: number; quality?: number; hash: { salt: string; challenge: string }; codecs: CodecSupport }): hbb.ILoginRequest {
   const O = hbb.OptionMessage.BoolOption;
   return {
     username: i.hostId,
-    password: loginHash(i.credential, i.hash.salt, i.hash.challenge),
+    // A ticket is sent as itself: the host refuses a 32-byte hash, so a stock client's password can never reach its ticket parser.
+    password: i.credentialKind === 'ticket' ? ticketPasswordBytes(i.credential) : loginHash(i.credential, i.hash.salt, i.hash.challenge),
     my_id: CLIENT_NAME,
     my_name: CLIENT_NAME,
     my_platform: 'Web',
@@ -52,7 +59,8 @@ export function buildLoginRequest(i: { hostId: string; credential: string; mode:
       custom_fps: i.fps,
       // View mode asks the host itself to ignore input (peer_keyboard_enabled gates mouse and keys).
       disable_keyboard: i.mode === 'view' ? O.Yes : O.NotSet,
-      disable_audio: O.Yes, disable_clipboard: O.Yes, enable_file_transfer: O.No, disable_camera: O.Yes,
+      disable_audio: O.Yes, disable_clipboard: i.clipboard && i.mode === 'control' ? O.NotSet : O.Yes,
+      enable_file_transfer: i.fileTransfer && i.mode === 'control' ? O.Yes : O.No, disable_camera: O.Yes,
     },
   };
 }
@@ -102,13 +110,13 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
 
     let hash: hbb.IHash | undefined;
     while (!hash) { const m = decodeMessage(await relay.next(T)); if (m.hash) hash = m.hash; else if (m.test_delay) relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); }
-    relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, mode: inp.mode, fps: inp.fps, quality: inp.quality, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
+    relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, credentialKind: inp.credentialKind, clipboard: inp.clipboard, fileTransfer: inp.fileTransfer, mode: inp.mode, fps: inp.fps, quality: inp.quality, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
     for (;;) {
       const m = decodeMessage(await relay.next(T * 2));
       if (m.test_delay) { relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); continue; }
-      if (m.misc?.close_reason) throw mapLoginError(m.misc.close_reason);
+      if (m.misc?.close_reason) throw mapLoginError(m.misc.close_reason, inp.credentialKind);
       const lr = m.login_response;
-      if (lr?.error) throw mapLoginError(lr.error);
+      if (lr?.error) throw mapLoginError(lr.error, inp.credentialKind);
       const pi = lr?.peer_info ?? m.peer_info;
       if (pi) { inp.mark('login'); return { stream: relay, peerInfo: pi, codecs }; }
     }

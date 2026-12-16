@@ -9,6 +9,8 @@ export type ViewerErrorCode =
   | 'PROTOCOL'            // malformed or unexpected message
   | 'LIMIT'               // a bounded queue or frame size was exceeded
   | 'LOGIN_FAILED'        // host rejected the credential
+  | 'TICKET_INVALID'      // the session ticket is not a ticket this viewer can read (nothing was sent)
+  | 'TICKET_REFUSED'      // the screen refused the ticket (expired, used, wrong screen, signature)
   | 'NO_PERMISSION'       // host refused (input, view...) by policy
   | 'CONNECTION_CLOSED'
   | 'DECODER'             // WebCodecs failed and could not recover

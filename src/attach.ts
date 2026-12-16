@@ -13,7 +13,23 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   const onDown = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'down', button: button(e), ...p }); e.preventDefault(); };
   const onUp = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'up', button: button(e), ...p }); e.preventDefault(); };
   const onWheel = (e: WheelEvent) => { session.sendMouse({ type: 'wheel', x: Math.sign(e.deltaX), y: -Math.sign(e.deltaY) }); e.preventDefault(); };
-  const onKey = (down: boolean) => (e: KeyboardEvent) => { if (session.sendKey({ key: e.key, down, modifiers: [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[] })) e.preventDefault(); };
+  const modsOf = (e: KeyboardEvent, altGraph: boolean) =>
+    [e.ctrlKey && !altGraph && 'Control', e.altKey && !altGraph && 'Alt', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+  const onKey = (down: boolean) => (e: KeyboardEvent) => {
+    if (e.isComposing) return; // IME text arrives as its own events
+    const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+    const paste = down && !altGraph && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v';
+    const send = () => session.sendKey({ key: e.key, code: e.code, down, altGraph, modifiers: modsOf(e, altGraph) });
+    if (paste && session.capabilities.clipboard) {
+      // The screen's clipboard gets the local text first, then the paste key follows it.
+      e.preventDefault();
+      void session.syncClipboard().finally(send);
+      return;
+    }
+    if (send()) e.preventDefault();
+  };
+  const releaseAll = () => session.releaseKeys();
+  const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);
   canvas.addEventListener('pointermove', onMove);
@@ -21,9 +37,11 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
     canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
+    canvas.addEventListener('blur', releaseAll); document.addEventListener('visibilitychange', onVisibility);
   }
   return () => {
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
+    canvas.removeEventListener('blur', releaseAll); document.removeEventListener('visibilitychange', onVisibility); releaseAll();
   };
 }

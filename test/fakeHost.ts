@@ -23,6 +23,11 @@ export class FakeHost {
   logins: hbb.ILoginRequest[] = [];
   sockets = new Set<WsSocket>();
   loginCount = 0;
+  /** Tickets this host will accept, each once. */
+  tickets = new Set<string>();
+  ticketLogins: string[] = [];
+  /** When set, the host answers refresh_video only with this many frames (0 = never answers, like a frozen link). */
+  refreshAnswers = Infinity;
   live = new Set<(m: hbb.IMessage) => void>();
   frame = { data: new Uint8Array([0, 0, 0, 1, 0x65, 1, 2, 3]), key: true, pts: 0 };
   private wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -89,8 +94,16 @@ export class FakeHost {
       }
       if (stage === 'login' && m.login_request) {
         this.logins.push(m.login_request); this.loginCount++;
-        const want = loginHash(this.password, hash.salt, hash.challenge);
-        if (!Buffer.from(m.login_request.password ?? []).equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
+        const pw = Buffer.from(m.login_request.password ?? []);
+        if (pw.length === 195 || pw.length === 196) {
+          // Ticket login, as the real screen does it: the raw text, accepted once.
+          const text = pw.toString('ascii');
+          if (!this.tickets.delete(text)) return send({ login_response: { error: 'Access refused' } });
+          this.ticketLogins.push(text);
+        } else {
+          const want = loginHash(this.password, hash.salt, hash.challenge);
+          if (!pw.equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
+        }
         send({ login_response: { peer_info: { username: 'mestra', hostname: 'fake', platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
         stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
         if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
@@ -98,7 +111,7 @@ export class FakeHost {
       }
       if (stage === 'live') {
         this.received.push(m);
-        if (m.misc?.refresh_video) {
+        if (m.misc?.refresh_video && this.refreshAnswers-- > 0) {
           const sd = this.logins.at(-1)?.option?.supported_decoding;
           const f = { frames: [this.frame] };
           if (this.mode === 'oversize') return raw(new Uint8Array(17 * 1024 * 1024));
@@ -113,5 +126,6 @@ export class FakeHost {
 
   /** Push a video message to every live viewer, as the host would between refreshes. */
   pushVideo(codec: 'h264s' | 'vp9s' | 'h265s' | 'av1s', frames: hbb.IEncodedVideoFrame[]) { for (const send of this.live) send({ video_frame: { [codec]: { frames } } }); }
+  push(m: hbb.IMessage) { for (const send of this.live) send(m); }
   pushTestDelay(time: number) { for (const send of this.live) send({ test_delay: { time } }); }
 }

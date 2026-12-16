@@ -5,7 +5,12 @@ import { detectCodecs, webCodecsProbe, type CodecName, type CodecSupport, type P
 import { handshake, type Mode } from './handshake.js';
 import { decodeMessage, encodeMessage } from './framing.js';
 import { VideoPipeline, type DecoderDeps, type FrameStat } from './decoder.js';
-import { keyMessage, mouseMessage, type KeyInput, type MouseInput } from './input.js';
+import { mouseMessage, type MouseInput } from './input.js';
+import { KeyTracker, specialKeyMessage, type KeyInput, type SpecialKey } from './keys.js';
+import { parseTicketInfo, type TicketInfo } from './ticket.js';
+import { computeCapabilities, describeSession, type Capabilities, type SessionBanner } from './capabilities.js';
+import { browserClipboard, clipboardMessage, incomingClipboardText, type ClipboardBridge } from './clipboard.js';
+import type { FileTransport } from './files.js';
 import type { WsStream, WebSocketCtor } from './stream.js';
 
 export type ViewerState = 'connecting' | 'connected' | 'reconnecting' | 'closed';
@@ -21,19 +26,50 @@ export interface ViewerStats {
   codec?: CodecName;
   codecString?: string;
   frames: number; bytes: number; droppedFrames: number; reconnects: number;
+  /** Frames actually drawn on the canvas (frames counts decoder output; the two differ when the page is hidden or slow). */
+  framesPainted: number;
+  /** No data has arrived from the screen for a moment; the picture on the canvas is old. */
+  stalled: boolean;
   width?: number; height?: number;
   /** Set on a per-frame call: the decode time of that frame (arrival to decoder output, ms). */
   frame?: FrameStat;
 }
+
+/** Timer source, injectable so tests and other runtimes control time. */
+export interface Clock { now(): number; every(cb: () => void, ms: number): () => void }
+export const realClock: Clock = { now: () => performance.now(), every: (cb, ms) => { const h = setInterval(cb, ms); return () => clearInterval(h); } };
+/** The screen sends a probe about once a second, so silence this long means the link is not delivering. */
+export const STALL_AFTER_MS = 2000;
+/** Silence this long and the connection is dropped and re-made (the screen's own limit is 30 s). */
+export const INBOUND_TIMEOUT_MS = 8000;
+const WATCHDOG_MS = 500;
 
 export type Credential = string | (() => string | Promise<string>);
 export interface ConnectOptions {
   idUrl: string; relayUrl: string; hostId: string;
   /** hbbs public key (base64, 32 bytes): the host's signed key is verified against it. */
   serverKey: string;
-  /** Opaque string put through the login hash: a password today, a signed ticket later. A function is called again on every reconnect (tickets are single use). */
-  ticket?: Credential; password?: Credential;
+  /**
+   * A Mestra session ticket: sent as itself in the login, its permission bits read to choose the controls.
+   * A function is called again on every reconnect (tickets are single use); a plain string means no reconnect.
+   */
+  ticket?: Credential;
+  /** A password for hosts that use one (put through the login hash). */
+  password?: Credential;
+  /** What the page asks for. A ticket without control, or a screen without input devices, makes the session viewing-only whatever is asked. */
   mode: Mode;
+  /** Mestra knows whether the screen has a keyboard or touch. false: the session is viewing-only and says why. Default true. */
+  screenHasInput?: boolean;
+  /** For a password login only (a ticket carries its own flag): allow text clipboard. */
+  clipboard?: boolean;
+  /** Where clipboard text comes from and goes to (default: the browser's). */
+  clipboardBridge?: ClipboardBridge;
+  /** File transfer connection, when the page has one for this screen (see files.ts). */
+  files?: FileTransport;
+  onCapabilities?: (caps: Capabilities, banner: SessionBanner) => void;
+  /** true when data stopped arriving, false when it resumes. */
+  onStall?: (stalled: boolean) => void;
+  clock?: Clock; stallAfterMs?: number; inboundTimeoutMs?: number;
   /** Restrict the codecs offered (default: all of H.264, VP9, AV1 the browser can decode). H.265 is never offered. */
   codecs?: readonly CodecName[];
   canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -55,13 +91,28 @@ export interface ConnectOptions {
 
 export interface Session {
   readonly peerInfo: hbb.IPeerInfo;
+  /** The mode in effect: 'view' when control was asked for but not granted. */
   readonly mode: Mode;
+  readonly capabilities: Capabilities;
+  /** The one-line state for the page. */
+  banner(): SessionBanner;
+  readonly stalled: boolean;
+  readonly ticket: TicketInfo | null;
+  readonly files: FileTransport | null;
   readonly state: ViewerState;
   /** Resolves when the session ends for good: null after disconnect(), else the error. */
   readonly closed: Promise<ViewerError | null>;
   stats(): ViewerStats;
   sendMouse(i: MouseInput): boolean;
   sendKey(i: KeyInput): boolean;
+  /** Ctrl+Alt+Del, lock screen and the like. */
+  sendSpecialKey(k: SpecialKey): boolean;
+  /** Release every key the screen believes is held (call on blur, hide, and before handing focus elsewhere). */
+  releaseKeys(): void;
+  /** Send text to the screen's clipboard. False when the session may not use the clipboard. */
+  sendClipboard(text: string): boolean;
+  /** Read the local clipboard through the bridge and send it. */
+  syncClipboard(): Promise<boolean>;
   /**
    * Ask the host to switch the remote display's PHYSICAL resolution (control mode only; hosts may refuse).
    * This is not a window resize: do not wire it to element resizing.
@@ -102,7 +153,10 @@ async function resolveCredential(c: Credential | undefined): Promise<string> {
 
 export async function connect(o: ConnectOptions): Promise<Session> {
   const cred = o.ticket ?? o.password;
-  const stats: ViewerStats = { timestamps: {}, timeOrigin: performance.timeOrigin, frames: 0, bytes: 0, droppedFrames: 0, reconnects: 0 };
+  const credentialKind = o.ticket !== undefined ? 'ticket' as const : 'password' as const;
+  const clock = o.clock ?? realClock;
+  const stallAfter = o.stallAfterMs ?? STALL_AFTER_MS, inboundTimeout = o.inboundTimeoutMs ?? INBOUND_TIMEOUT_MS;
+  const stats: ViewerStats = { timestamps: {}, timeOrigin: performance.timeOrigin, frames: 0, bytes: 0, droppedFrames: 0, reconnects: 0, framesPainted: 0, stalled: false };
   const emit = (frame?: FrameStat) => o.onStats?.({ ...stats, timestamps: { ...stats.timestamps }, frame });
   let state: ViewerState = 'connecting';
   const setState = (s: ViewerState, d?: ViewerError) => { state = s; o.onState?.(s, d); };
@@ -117,6 +171,24 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   const ctl = new AbortController();
   o.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
   const sleep = o.sleep ?? defaultSleep;
+  const keys = new KeyTracker();
+  const bridge = o.clipboardBridge ?? browserClipboard();
+
+  // What the session may do. The ticket (when there is one) is a hint known at once; the screen's own permission
+  // messages arrive after login and win. A ticket the viewer cannot read is refused before anything is sent.
+  let ticketInfo: TicketInfo | null = null;
+  const hostPerms: { keyboard?: boolean; clipboard?: boolean; file?: boolean } = {};
+  let caps: Capabilities = computeCapabilities({ wantControl: false });
+  const readTicket = (text: string) => { ticketInfo = credentialKind === 'ticket' ? parseTicketInfo(text) : null; };
+  if (credentialKind === 'ticket' && typeof cred === 'string') readTicket(cred);
+  const refreshCaps = () => {
+    const next = computeCapabilities({ wantControl: o.mode === 'control', ticket: ticketInfo ?? undefined, screenHasInput: o.screenHasInput, clipboardWanted: o.clipboard, host: hostPerms });
+    const changed = JSON.stringify(next) !== JSON.stringify(caps);
+    caps = next;
+    if (changed) o.onCapabilities?.(caps, describeSession({ state, stalled: stats.stalled, caps }));
+  };
+  refreshCaps();
+  const effectiveMode = (): Mode => (caps.input ? 'control' : 'view');
 
   // Codec probe runs once, in parallel with the sockets.
   const codecs: Promise<CodecSupport> = detectCodecs(o.probe ?? webCodecsProbe, o.codecs);
@@ -124,11 +196,19 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   const deps = o.decoderDeps ?? browserDecoderDeps(o.canvas);
   const fps = o.fps ?? 30;
 
+  let lastInbound = clock.now();
+  const setStalled = (v: boolean) => { if (stats.stalled === v) return; stats.stalled = v; o.onStall?.(v); emit(); o.onCapabilities?.(caps, describeSession({ state, stalled: v, caps })); };
+  let lastRemoteClip: string | null = null;
+
   const attempt = async (): Promise<void> => {
     stats.timestamps = { t_connect_start: performance.now() };
     const credential = await resolveCredential(cred);
+    if (credentialKind === 'ticket') readTicket(credential);
+    hostPerms.keyboard = hostPerms.clipboard = hostPerms.file = undefined;
+    refreshCaps();
     const mark = (name: 'ws_open' | 'signed_key' | 'relay_paired' | 'login') => { stats.timestamps[`t_${name}`] = performance.now(); emit(); };
-    const hp = handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, credential, mode: o.mode, codecs, fps, quality: o.quality, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
+    const loginMode = effectiveMode();
+    const hp = handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, credential, credentialKind, clipboard: caps.clipboard, fileTransfer: caps.file, mode: loginMode, codecs, fps, quality: o.quality, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
     const makePipeline = (cs: CodecSupport): VideoPipeline => new VideoPipeline(deps, cs, {
       requestRefresh: () => { try { stream?.send(encodeMessage({ misc: { refresh_video: true } })); } catch { /* closing */ } },
       onFrame: (f) => {
@@ -137,10 +217,14 @@ export async function connect(o: ConnectOptions): Promise<Session> {
         stats.timestamps.t_first_frame ??= performance.now();
         emit(f);
       },
+      onPaint: () => { stats.framesPainted++; },
       onFatal: (e) => finish(e),
     });
-    if (o.warmDecoder !== false) { const cs = await codecs.catch(() => null); if (cs) { pipeline = makePipeline(cs); pipeline.prewarm(); } }
-    const r = await hp;
+    let r: Awaited<typeof hp>;
+    try {
+      if (o.warmDecoder !== false) { const cs = await codecs.catch(() => null); if (cs) { pipeline = makePipeline(cs); pipeline.prewarm(); } }
+      r = await hp;
+    } catch (e) { pipeline?.close(); pipeline = null; throw e; }
     stream = r.stream; peerInfo = r.peerInfo;
     const d = peerInfo.displays?.[peerInfo.current_display ?? 0];
     origin = { x: d?.x ?? 0, y: d?.y ?? 0 };
@@ -149,30 +233,66 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     stats.codec = best.codec; stats.codecString = best.codecString;
     pipeline ??= makePipeline(r.codecs);
     const s = r.stream;
+    lastInbound = clock.now();
     s.onFrame = (payload) => {
+      lastInbound = clock.now();
+      if (stats.stalled) setStalled(false);
       let m: hbb.Message;
       try { m = decodeMessage(payload); } catch (e) { return s.fail(e); }
       if (m.video_frame) pipeline?.push(m.video_frame);
       else if (m.test_delay) { try { s.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); } catch { /* closing */ } }
-      else if (m.misc?.close_reason) s.fail(new ViewerError('CONNECTION_CLOSED', `host closed the session: ${m.misc.close_reason}`, false));
+      else if (m.misc?.close_reason) {
+        // The screen's own 30 s receive timeout is a network stall, worth a reconnect; any other reason is an end.
+        const reason = m.misc.close_reason;
+        s.fail(new ViewerError('CONNECTION_CLOSED', `host closed the session: ${reason}`, /^timeout$/i.test(reason)));
+      }
+      else if (m.misc?.permission_info) {
+        const pi = m.misc.permission_info, P = hbb.PermissionInfo.Permission;
+        if (pi.permission === P.Keyboard) hostPerms.keyboard = Boolean(pi.enabled);
+        else if (pi.permission === P.Clipboard) hostPerms.clipboard = Boolean(pi.enabled);
+        else if (pi.permission === P.File) hostPerms.file = Boolean(pi.enabled);
+        if (!hostPerms.keyboard && pi.permission === P.Keyboard) keys.releaseAll();
+        refreshCaps();
+      }
       else if (m.peer_info?.displays?.length) {
         peerInfo = m.peer_info; const dd = m.peer_info.displays[m.peer_info.current_display ?? 0];
         origin = { x: dd?.x ?? 0, y: dd?.y ?? 0 };
+      }
+      else if (m.clipboard || m.multi_clipboards) {
+        if (!caps.clipboard) return;
+        const text = incomingClipboardText(m);
+        if (text !== null && text !== lastRemoteClip) { lastRemoteClip = text; bridge.write(text).catch(() => { /* the page lacks clipboard permission or focus */ }); }
       }
     };
     if (o.earlyRefresh !== false) s.send(encodeMessage({ misc: { refresh_video: true } }));
     connectedAt = performance.now();
     setState('connected');
+    refreshCaps();
+    o.onCapabilities?.(caps, describeSession({ state, stalled: false, caps }));
     s.onClose = (e) => { if (!userClosed && stream === s) void lost(e); };
   };
 
   let finished = false;
+  let stopWatchdog: (() => void) | null = null;
   const finish = (e: ViewerError | null) => {
     if (finished) return;
     finished = true; userClosed = true;
+    stopWatchdog?.();
     pipeline?.close(); stream?.close(); ctl.abort();
     setState('closed', e ?? undefined);
+    o.onCapabilities?.(caps, describeSession({ state, caps }));
     resolveClosed(e);
+  };
+
+  // Timer-driven health: the receive paths above only run when data arrives, so a link that goes quiet needs
+  // its own clock. The screen sends a probe about every second; silence past stallAfter is shown, silence past
+  // inboundTimeout drops the connection (retryable) so the reconnect path takes over.
+  const watchdog = () => {
+    if (state !== 'connected' || !stream) return;
+    const idle = clock.now() - lastInbound;
+    setStalled(idle >= stallAfter);
+    if (idle >= inboundTimeout) { stream.fail(new ViewerError('CONNECTION_CLOSED', 'the screen stopped answering', true)); return; }
+    pipeline?.tick();
   };
 
   // Consecutive failed (re)connects. Reset only once a connection has stayed up for stableMs, so a
@@ -181,11 +301,15 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   let connectedAt = 0;
   const lost = async (e: ViewerError): Promise<void> => {
     pipeline?.close(); pipeline = null; stream = null;
+    setStalled(false);
+    keys.releaseAll(); // the screen released them when the session ended; forget ours
     const rc = o.reconnect;
-    if (rc === false || !e.retryable) return finish(e);
+    // A ticket given as plain text is single use: a reconnect would only be refused. A function mints a fresh one.
+    if (rc === false || !e.retryable || (credentialKind === 'ticket' && typeof cred === 'string')) return finish(e);
     const max = rc?.maxAttempts ?? 8, base = rc?.baseMs ?? 500, cap = rc?.maxMs ?? 10_000, stable = rc?.stableMs ?? 5000;
     if (performance.now() - connectedAt >= stable) failures = 0;
     setState('reconnecting', e);
+    o.onCapabilities?.(caps, describeSession({ state, caps }));
     while (failures < max && !userClosed) {
       await sleep(Math.min(cap, base * 2 ** failures) * (0.5 + Math.random() / 2));
       failures++;
@@ -198,11 +322,24 @@ export async function connect(o: ConnectOptions): Promise<Session> {
 
   setState('connecting');
   try { await attempt(); } catch (e) { const ve = e instanceof ViewerError ? e : new ViewerError('PROTOCOL', 'connect failed'); finish(ve); throw ve; }
+  stopWatchdog = clock.every(watchdog, WATCHDOG_MS);
+  if (finished) stopWatchdog();
 
   const live = () => (stream && state === 'connected' ? stream : null);
+  const sendClip = (text: string): boolean => {
+    const s = live();
+    if (!s || !caps.clipboard) return false;
+    lastRemoteClip = text; // the screen may echo it back
+    return trySend(s, clipboardMessage(text));
+  };
   return {
     get peerInfo() { return peerInfo; },
-    mode: o.mode,
+    get mode() { return effectiveMode(); },
+    get capabilities() { return caps; },
+    banner: () => describeSession({ state, stalled: stats.stalled, caps }),
+    get stalled() { return stats.stalled; },
+    get ticket() { return ticketInfo; },
+    get files() { return caps.file ? o.files ?? null : null; },
     get state() { return state; },
     closed,
     stats: () => ({ ...stats, timestamps: { ...stats.timestamps } }),
@@ -210,17 +347,34 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       const s = live();
       // View mode never sends input. The host is also asked to ignore it (disable_keyboard in the login option),
       // but both ends of that are the customer's browser: only a host-side ticket permission is a real boundary.
-      if (!s || o.mode !== 'control' || (i.type === 'move' && s.congested)) return false;
+      if (!s || !caps.input || (i.type === 'move' && s.congested)) return false;
       return trySend(s, mouseMessage(i, origin));
     },
     sendKey(i) {
-      const s = live(); const m = keyMessage(i);
-      if (!s || o.mode !== 'control' || !m) return false;
-      return trySend(s, m);
+      const s = live();
+      if (!s || !caps.input) return false;
+      const m = keys.event(i);
+      return m ? trySend(s, m) : false;
+    },
+    sendSpecialKey(k) {
+      const s = live();
+      if (!s || !caps.input) return false;
+      return specialKeyMessage(k).every((m) => trySend(s, m));
+    },
+    releaseKeys() {
+      const s = live(); const ms = keys.releaseAll();
+      if (s) for (const m of ms) trySend(s, m);
+    },
+    sendClipboard: sendClip,
+    async syncClipboard() {
+      if (!caps.clipboard) return false;
+      let t: string | null = null;
+      try { t = await bridge.read(); } catch { return false; }
+      return t === null ? false : sendClip(t);
     },
     resize(width, height) {
       const s = live();
-      if (!s || o.mode !== 'control' || !(width > 0 && height > 0 && width <= 16384 && height <= 16384)) return false;
+      if (!s || !caps.input || !(width > 0 && height > 0 && width <= 16384 && height <= 16384)) return false;
       return trySend(s, { misc: { change_display_resolution: { display: peerInfo.current_display ?? 0, resolution: { width: Math.round(width), height: Math.round(height) } } } });
     },
     remoteSize: () => ({ ...remote }),

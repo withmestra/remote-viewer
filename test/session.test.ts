@@ -4,6 +4,7 @@ import { connect, type ConnectOptions, type Session, type ViewerState, type View
 import { FakeHost, type HostMode } from './fakeHost.js';
 import { FakeDecoders } from './helpers.js';
 import type { ProbeFn } from '../src/codecs.js';
+import { makeTicket } from './ticketHelper.js';
 
 let host: FakeHost; let dec: FakeDecoders; let sessions: Session[] = [];
 beforeEach(async () => { host = await new FakeHost().ready(); dec = new FakeDecoders(); });
@@ -15,6 +16,9 @@ function opts(extra: Partial<ConnectOptions> = {}): ConnectOptions & { states: V
   return { idUrl: host.idUrl, relayUrl: host.relayUrl, hostId: host.hostId, serverKey: host.serverKey, password: host.password, mode: 'view',
     canvas: {} as HTMLCanvasElement, probe: allProbe, decoderDeps: dec.deps(), onState: (s) => states.push(s), onStats: (s) => stats.push(s), states, stats, reconnect: false, ...extra };
 }
+let nonce = 0;
+/** A fresh single-use ticket the fake host will accept once. */
+const mint = (spec: Parameters<typeof makeTicket>[0] = {}) => { const t = makeTicket({ ...spec, nonce: ++nonce }); host.tickets.add(t); return t; };
 const go = async (o: ConnectOptions) => { const s = await connect(o); sessions.push(s); return s; };
 const waitFor = async (fn: () => boolean, ms = 3000) => { const t = Date.now() + ms; while (!fn()) { if (Date.now() > t) throw new Error('waitFor timed out'); await new Promise((r) => setTimeout(r, 5)); } };
 
@@ -43,9 +47,29 @@ describe('connect against the fake host', () => {
     await go(opts());
     expect(host.rendezvous[0]!.punch_hole_request).toMatchObject({ id: host.hostId, force_relay: true, licence_key: host.serverKey });
   });
-  it('accepts a ticket the same way as a password, and a function credential', async () => {
-    const f = vi.fn(async () => host.password);
+  it('logs in with a ticket: its text goes in the password field as raw ASCII, never hashed', async () => {
+    const t = mint({ perms: 2 | 1 });
+    const s = await go(opts({ password: undefined, ticket: t, mode: 'control' }));
+    expect(s.state).toBe('connected');
+    const sent = host.logins[0]!.password!;
+    expect(Buffer.from(sent).toString('ascii')).toBe(t); expect(sent.length).toBe(196);
+    expect(host.ticketLogins).toEqual([t]);
+    expect(s.ticket).toMatchObject({ version: 2, perms: { view: true, control: true } });
+  });
+  it('a function credential is called once per connect', async () => {
+    const f = vi.fn(async () => mint());
     const s = await go(opts({ password: undefined, ticket: f })); expect(f).toHaveBeenCalledTimes(1); expect(s.state).toBe('connected');
+  });
+  it('a refused ticket (used, expired, wrong screen: the screen does not say) -> TICKET_REFUSED, not retried', async () => {
+    const t = mint(); await go(opts({ password: undefined, ticket: t }));
+    const o = opts({ password: undefined, ticket: t, reconnect: { maxAttempts: 5 }, sleep: async () => {} }); // the same ticket again
+    await expect(connect(o)).rejects.toMatchObject({ code: 'TICKET_REFUSED', retryable: false });
+    expect(host.loginCount).toBe(2);
+  });
+  it('a ticket the viewer cannot read -> TICKET_INVALID before anything touches the network', async () => {
+    const o = opts({ password: undefined, ticket: 'not-a-ticket' });
+    await expect(connect(o)).rejects.toMatchObject({ code: 'TICKET_INVALID' });
+    expect(host.rendezvous).toHaveLength(0); expect(host.sockets.size).toBe(0);
   });
   it('view mode: asks the host to ignore input and sends none', async () => {
     const s = await go(opts({ mode: 'view' }));
@@ -121,7 +145,7 @@ describe('refusals', () => {
 describe('reconnect', () => {
   it('reconnects with backoff after the socket drops, asking for a fresh credential each time', async () => {
     host.mode = 'drop-first-time';
-    const sleeps: number[] = []; const ticket = vi.fn(async () => host.password);
+    const sleeps: number[] = []; const ticket = vi.fn(async () => mint());
     const o = opts({ ticket, password: undefined, reconnect: { maxAttempts: 3, baseMs: 100, maxMs: 1000 }, sleep: async (ms) => { sleeps.push(ms); } });
     const s = await go(o);
     await waitFor(() => o.states.filter((x) => x === 'connected').length === 2);
@@ -146,9 +170,9 @@ describe('reconnect', () => {
   it('does not retry a refusal during reconnect', async () => {
     host.mode = 'drop-first-time';
     let calls = 0;
-    const o = opts({ ticket: async () => (++calls === 1 ? host.password : 'revoked'), password: undefined, reconnect: { maxAttempts: 5, baseMs: 1 }, sleep: async () => {} });
+    const o = opts({ ticket: async () => (++calls === 1 ? mint() : makeTicket({ nonce: 99 })), password: undefined, reconnect: { maxAttempts: 5, baseMs: 1 }, sleep: async () => {} });
     const s = await go(o);
-    expect(await s.closed).toMatchObject({ code: 'LOGIN_FAILED' });
+    expect(await s.closed).toMatchObject({ code: 'TICKET_REFUSED' });
     expect(calls).toBe(2);
   });
   it('is off with reconnect:false: a drop ends the session', async () => {
@@ -167,12 +191,12 @@ describe('reconnect', () => {
 });
 
 describe('secrets', () => {
-  it('the credential never appears in state, stats, errors, console output or what the host stores in clear', async () => {
-    const secret = 'S3CRET-TICKET-VALUE';
+  it('the password never appears in state, stats, errors or console output, and the host stores only its hash', async () => {
+    const secret = 'S3CRET-PASSWORD-VALUE';
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
     const o = opts({ password: secret }); const errs: unknown[] = [];
     await connect(o).catch((e) => errs.push(e)); // wrong password for the fake host: LOGIN_FAILED
-    const o2 = opts({ password: undefined, ticket: host.password }); const s = await go(o2);
+    const o2 = opts({ password: host.password }); const s = await go(o2);
     await waitFor(() => s.stats().frames > 0);
     const blob = JSON.stringify([o.states, o.stats, errs.map((e) => [String(e), (e as Error).message, (e as Error).stack?.includes(secret)]), spies.map((x) => x.mock.calls), s.stats()]);
     expect(blob).not.toContain(secret);
@@ -180,7 +204,19 @@ describe('secrets', () => {
     expect(host.allText).not.toContain(secret); // login carries only the hash
     spies.forEach((x) => x.mockRestore());
   });
+  it('a ticket never appears in the viewer\'s state, stats, errors or console output, even when refused or unreadable', async () => {
+    const good = mint(), bad = 'BADTICKET-' + 'x'.repeat(40);
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => {}));
+    const errs: ViewerErrorLike[] = [];
+    const o = opts({ password: undefined, ticket: bad }); await connect(o).catch((e) => errs.push(e));
+    const unknown = makeTicket({ nonce: 77 }); const o3 = opts({ password: undefined, ticket: unknown }); await connect(o3).catch((e) => errs.push(e));
+    const o2 = opts({ password: undefined, ticket: good }); const s = await go(o2); await waitFor(() => s.stats().frames > 0);
+    const blob = JSON.stringify([o.states, o3.states, o2.stats, errs.map((e) => [String(e), e.message, e.stack]), spies.map((x) => x.mock.calls), s.stats(), s.banner()]);
+    for (const t of [good, bad, unknown]) expect(blob).not.toContain(t);
+    spies.forEach((x) => x.mockRestore());
+  });
 });
+type ViewerErrorLike = Error;
 
 describe('input after the connection is gone', () => {
   it('sendMouse, sendKey and resize return false instead of throwing', async () => {

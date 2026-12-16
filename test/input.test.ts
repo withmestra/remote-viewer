@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { canvasToRemote, keyMessage, mouseMessage } from '../src/input.js';
+import { canvasToRemote, keyMessage, mouseMessage, KeyTracker, specialKeyMessage } from '../src/input.js';
 import { hbb } from '../src/proto.js';
 
 describe('mouse', () => {
@@ -29,9 +29,49 @@ describe('keys', () => {
     expect(d).toMatchObject({ down: true, control_key: hbb.ControlKey.Return }); expect(u.down).toBe(false);
     expect(keyMessage({ key: 'F5', down: true })!.key_event?.control_key).toBe(hbb.ControlKey.F5);
   });
-  it('printable characters type on key down only; modifiers map', () => {
-    expect(keyMessage({ key: 'a', down: true, modifiers: ['Control'] })!.key_event).toMatchObject({ seq: 'a', press: true, modifiers: [hbb.ControlKey.Control] });
-    expect(keyMessage({ key: 'a', down: false })).toBeNull();
-    expect(keyMessage({ key: 'Dead', down: true })).toBeNull();
+  it('printable ASCII goes as chr, down and up, so hotkeys work; Shift is already in the character', () => {
+    expect(keyMessage({ key: 'a', down: true, modifiers: ['Control'] })!.key_event).toMatchObject({ chr: 97, down: true, press: false, modifiers: [hbb.ControlKey.Control] });
+    expect(keyMessage({ key: 'a', down: false, modifiers: ['Control'] })!.key_event).toMatchObject({ chr: 97, down: false });
+    expect(keyMessage({ key: 'A', down: true, modifiers: ['Shift'] })!.key_event).toMatchObject({ chr: 65, modifiers: [] });
+    // a hotkey keeps Shift and uses the base letter
+    expect(keyMessage({ key: 'T', down: true, modifiers: ['Control', 'Shift'] })!.key_event).toMatchObject({ chr: 116, modifiers: [hbb.ControlKey.Control, hbb.ControlKey.Shift] });
+  });
+  it('anything else is typed as text on key down only: non-ASCII, emoji, AltGr results', () => {
+    expect(keyMessage({ key: 'é', down: true })!.key_event).toMatchObject({ seq: 'é', press: true });
+    expect(keyMessage({ key: '😀', down: true })!.key_event).toMatchObject({ seq: '😀' });
+    expect(keyMessage({ key: '@', down: true, altGraph: true, modifiers: [] })!.key_event).toMatchObject({ seq: '@' });
+    expect(keyMessage({ key: 'é', down: false })).toBeNull();
+  });
+  it('keys with no meaning are dropped', () => {
+    for (const key of ['Dead', 'Process', 'Unidentified', 'AltGraph', 'MediaPlayPause']) expect(keyMessage({ key, down: true })).toBeNull();
+  });
+  it('special keys are one event each', () => {
+    expect(specialKeyMessage('ctrl-alt-del')).toHaveLength(1);
+    expect(specialKeyMessage('ctrl-alt-del')[0]!.key_event).toMatchObject({ control_key: hbb.ControlKey.CtrlAltDel, down: true });
+    expect(specialKeyMessage('lock-screen')[0]!.key_event!.control_key).toBe(hbb.ControlKey.LockScreen);
+    expect(specialKeyMessage('alt-tab')[0]!.key_event).toMatchObject({ control_key: hbb.ControlKey.Tab, modifiers: [hbb.ControlKey.Alt] });
+  });
+});
+describe('KeyTracker', () => {
+  it('releases a key with what it pressed, even when the key changed meaning before the release (Shift let go first)', () => {
+    const t = new KeyTracker();
+    t.event({ key: 'A', code: 'KeyA', down: true, modifiers: ['Shift'] });
+    const up = t.event({ key: 'a', code: 'KeyA', down: false, modifiers: [] })!;
+    expect(up.key_event).toMatchObject({ chr: 65, down: false });
+    expect(t.heldCount).toBe(0);
+  });
+  it('drops a release for a key that never went down, and does not track typed text', () => {
+    const t = new KeyTracker();
+    expect(t.event({ key: 'a', code: 'KeyA', down: false })).toBeNull();
+    t.event({ key: 'é', code: 'KeyE', down: true }); expect(t.heldCount).toBe(0);
+  });
+  it('releaseAll frees every held key, plain keys before modifiers, and clears', () => {
+    const t = new KeyTracker();
+    t.event({ key: 'Control', code: 'ControlLeft', down: true });
+    t.event({ key: 'c', code: 'KeyC', down: true, modifiers: ['Control'] });
+    const rel = t.releaseAll();
+    expect(rel.map((m) => m.key_event!.control_key ?? m.key_event!.chr)).toEqual([99, hbb.ControlKey.Control]);
+    expect(rel.every((m) => m.key_event!.down === false)).toBe(true);
+    expect(t.releaseAll()).toEqual([]);
   });
 });

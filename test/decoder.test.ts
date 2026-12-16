@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_DECODE_QUEUE, REFRESH_COOLDOWN_MS, KEYFRAME_WAIT_REFRESH_MS, VideoPipeline, type FrameStat } from '../src/decoder.js';
+import { DECODER_HANG_MS, MAX_DECODE_QUEUE, REFRESH_COOLDOWN_MS, KEYFRAME_WAIT_REFRESH_MS, VideoPipeline, type FrameStat } from '../src/decoder.js';
 import type { CodecSupport } from '../src/codecs.js';
 import type { ViewerError } from '../src/errors.js';
 import { FakeDecoders, flush, frame } from './helpers.js';
@@ -93,3 +93,38 @@ describe('video pipeline', () => {
     p.close(); p.push({ h264s: { frames: [frame(true)] } }); expect(d.created).toHaveLength(0);
   });
 });
+
+describe('watchdog tick (recovery without any frame arriving)', () => {
+  it('keeps asking for a key frame while the host is silent, once per cooldown (the freeze that never recovered)', () => {
+    const { d, p, refresh } = setup();
+    d.clock = 0; p.push({ h264s: { frames: [frame(false)] } }); // waiting for a key frame, then the host goes quiet
+    for (let t = 100; t <= 10_000; t += 500) { d.clock = t; p.tick(); }
+    // first ask once 800 ms have passed, then one per 2 s cooldown: no frame arrives in all of this
+    expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(refresh.mock.calls.length).toBeLessThanOrEqual(6);
+  });
+  it('starts the wait on the first tick when a pre-warmed decoder never gets a key frame', () => {
+    const { d, p, refresh } = setup(); p.prewarm();
+    d.clock = 5000; p.tick(); expect(refresh).not.toHaveBeenCalled();
+    d.clock = 5000 + KEYFRAME_WAIT_REFRESH_MS; p.tick(); expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it('asks nothing while healthy', async () => {
+    const { d, p, refresh } = setup();
+    p.push({ h264s: { frames: [frame(true)] } }); await flush();
+    for (let t = 0; t < 20_000; t += 500) { d.clock = t; p.tick(); }
+    expect(refresh).not.toHaveBeenCalled();
+  });
+  it('rebuilds a decoder that took input and never answered', () => {
+    const { d, p, refresh } = setup();
+    d.stall = true; d.clock = 0; p.push({ h264s: { frames: [frame(true)] } });
+    d.clock = DECODER_HANG_MS - 1; p.tick(); expect(d.created[0]!.state).not.toBe('closed');
+    d.clock = DECODER_HANG_MS; p.tick();
+    expect(d.created[0]!.state).toBe('closed'); expect(refresh).toHaveBeenCalledTimes(1);
+  });
+  it('counts painted frames', async () => {
+    const d = new FakeDecoders(); let painted = 0;
+    const p = new VideoPipeline(d.deps(), support, { requestRefresh() {}, onFrame() {}, onFatal() {}, onPaint: () => painted++ });
+    p.push({ h264s: { frames: [frame(true)] } }); await flush(); expect(painted).toBe(1);
+  });
+});
+

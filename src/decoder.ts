@@ -11,6 +11,8 @@ export const MAX_DECODE_QUEUE = 6;
 /** Delta frames dropped while waiting for a key frame this long trigger a refresh request. */
 export const KEYFRAME_WAIT_REFRESH_MS = 800;
 export const REFRESH_COOLDOWN_MS = 2000;
+/** Chunks sent to the decoder with no output for this long mean it is hung: it is rebuilt on the next key frame. */
+export const DECODER_HANG_MS = 3000;
 /** Larger than any real desktop; a frame header beyond this is hostile or corrupt. */
 export const MAX_DIMENSION = 16384;
 const MAX_CONSECUTIVE_ERRORS = 5;
@@ -50,10 +52,27 @@ export class VideoPipeline {
   private closed = false;
 
   constructor(private deps: DecoderDeps, private support: CodecSupport,
-    private hooks: { requestRefresh(): void; onFrame(s: FrameStat): void; onFatal(e: ViewerError): void }) {}
+    private hooks: { requestRefresh(): void; onFrame(s: FrameStat): void; onFatal(e: ViewerError): void; onPaint?(): void }) {}
 
   /** Create and configure the decoder for the preferred codec before any frame arrives. */
   prewarm(): void { if (!this.decoder && !this.closed && this.support.supported[0]) this.reset(this.support.supported[0]); }
+
+  /**
+   * Timer-driven recovery, called about twice a second by the session. Everything else here reacts to a frame
+   * arriving, so when the host goes quiet while we wait for a key frame (a static screen after a freeze) nothing
+   * would ever ask again: this is that ask. Also rebuilds a decoder that has taken input but never answers.
+   */
+  tick(): void {
+    if (this.closed) return;
+    const now = this.deps.now();
+    if (this.waitingForKey) {
+      this.waitSince ??= now;
+      if (now - this.waitSince >= KEYFRAME_WAIT_REFRESH_MS) this.requestRefresh(now);
+    }
+    let oldest = Infinity;
+    for (const a of this.arrival.values()) if (a.t < oldest) oldest = a.t;
+    if (oldest !== Infinity && now - oldest >= DECODER_HANG_MS) this.onDecoderError();
+  }
 
   /** Feed one VideoFrame message. */
   push(vf: hbb.IVideoFrame): void {
@@ -134,7 +153,7 @@ export class VideoPipeline {
     const f = this.pending; this.pending = null;
     if (!f) return;
     try {
-      if (f.displayWidth > 0 && f.displayHeight > 0 && f.displayWidth <= MAX_DIMENSION && f.displayHeight <= MAX_DIMENSION && !this.closed) this.deps.draw(f);
+      if (f.displayWidth > 0 && f.displayHeight > 0 && f.displayWidth <= MAX_DIMENSION && f.displayHeight <= MAX_DIMENSION && !this.closed) { this.deps.draw(f); this.hooks.onPaint?.(); }
     } finally { f.close(); }
   }
 
