@@ -126,7 +126,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
     });
   } finally { await browser.close(); web.close(); }
 }
-const start = (page: Page, mode: 'view' | 'control', only = codecs) => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode, ...(only ? { codecs: only } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
+const start = (page: Page, mode: 'view' | 'control', only = codecs, session?: string) => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1, ...(session ? { session } : {}) }), mode, ...(only ? { codecs: only } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
 async function appLink(file: string): Promise<(r: unknown, base: string, mode: string) => string | null> {
   const { build } = await import('esbuild');
@@ -226,22 +226,23 @@ const commands: Record<string, () => Promise<unknown>> = {
     }
     return { n: runs.length, secs, fps: summary(runs.map((r) => r.fps)), kbps: summary(runs.map((r) => r.kbps)), decodeMs: summary(runs.flatMap((r) => r.decode)), maxGapMs: summary(runs.map((r) => r.gap)) };
   }),
-  /** Watches a view-only session for [seconds] (30) and keeps a picture, in <out>/watch/<epoch ms>.jpg, each time the screen changes: what shows over the Player, and for how long. */
+  /** Watches a view-only session for [seconds] (30), or until the host ends it, and keeps a picture, in <out>/watch/<epoch ms>.jpg, each time the screen changes: what shows over the Player, and for how long. */
   watch: () => withPage(async (open) => {
-    const secs = Number(arg ?? '30'), { page, close } = await open(); await start(page, 'view'); console.log(JSON.stringify({ login: Date.now() })); mkdirSync(`${out}/watch`, { recursive: true });
+    const secs = Number(arg ?? '30'), session = randomUUID(), { page, close } = await open(); await start(page, 'view', codecs, session); console.log(JSON.stringify({ session, login: Date.now() })); mkdirSync(`${out}/watch`, { recursive: true });
     const kept: { t: number; diff: number; jpg: string }[] = await page.evaluate((ms) => new Promise<any>((done) => {
       const from = document.getElementById('screen') as HTMLCanvasElement, c = document.createElement('canvas'), rows: any[] = [], t0 = performance.now(); c.width = 128; c.height = 96;
       const x = c.getContext('2d', { willReadFrequently: true })!; let last: Uint8ClampedArray | null = null;
       const tick = () => {
         x.drawImage(from, 0, 0, 128, 96); const now = x.getImageData(0, 0, 128, 96).data; let sum = 0; if (last) for (let i = 0; i < now.length; i++) sum += Math.abs(now[i]! - last[i]!);
         const diff = sum / (now.length * 0.75); if ((!last || diff > 0.3) && rows.length < 300) { last = now; rows.push({ t: performance.timeOrigin + performance.now(), diff, jpg: from.toDataURL('image/jpeg', 0.8).split(',')[1] }); }
-        if (performance.now() - t0 < ms) requestAnimationFrame(tick); else done(rows);
+        if (performance.now() - t0 < ms && (window as any).perf.state().states.at(-1)?.[1] !== 'closed') requestAnimationFrame(tick); else done(rows);
       };
       tick();
     }), secs * 1000);
     for (const k of kept) writeFileSync(`${out}/watch/${Math.round(k.t)}.jpg`, Buffer.from(k.jpg, 'base64'));
     const st = await page.evaluate(() => (window as any).perf.state()); await page.evaluate(() => (window as any).perf.stop()); await close();
-    return { secs, codec: st.info.codec, open: st.states.at(-1)?.[1], states: st.states.map((x: any[]) => x.slice(1)), pictures: kept.map((k) => [Math.round(k.t), Math.round(k.diff * 10) / 10]) };
+    const last = st.states.at(-1) ?? [];
+    return { secs, session, codec: st.info.codec, open: last[1], closed: last[1] === 'closed' ? { reason: last[3] ?? last[2] } : null, states: st.states.map((x: any[]) => x.slice(1)), pictures: kept.map((k) => [Math.round(k.t), Math.round(k.diff * 10) / 10]) };
   }),
   /** Move sent by a control session to the new position seen by a second, view-only session. Includes the host's own 33 ms polls and the way back. */
   input: async () => {

@@ -15,7 +15,7 @@ window.perf = {
     session = await connect({
       idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, hostKey: cfg.hostKey, password: cfg.password, ticket: cfg.ticket, mode: cfg.mode, codecs: cfg.codecs, fps: cfg.fps, quality: cfg.quality, warmDecoder: cfg.warmDecoder, earlyRefresh: cfg.earlyRefresh,
       canvas: document.getElementById('screen'),
-      onState: (s, e) => { states.push([now(), s, e?.code]); },
+      onState: (s, e) => { states.push([now(), s, e?.code, e?.message]); },
       onStats: (s) => {
         ts = s.timestamps; info = { codec: s.codec, codecString: s.codecString, width: s.width, height: s.height, timeOrigin: s.timeOrigin };
         if (s.frame) { frames.push([now(), s.bytes, s.frame.decodeMs, s.frame.key ? 1 : 0, s.frame.bytes]); if (frames.length === 1) firstResolve(); }
