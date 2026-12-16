@@ -79,7 +79,8 @@ let config = JSON.parse(readFileSync(arg('--config') ?? 'page/config.example.jso
 writeFileSync(join(out, 'source', 'LICENSES.txt'), `${readFileSync('NOTICE', 'utf8').trim()}\n\n${third}`);
 copyFileSync('LICENSE', join(out, 'source', 'LICENSE'));
 if (!dev) {
-  scanPrivate('.', SOURCE_PATHS, 'the viewer source archive');
+  // The scanner and its test hold made-up examples of what they look for; they are scanned by eye, not by themselves.
+  scanPrivate('.', [...SOURCE_PATHS, ':!scripts/private-scan.mjs', ':!test/privateScan.test.ts'], 'the viewer source archive');
   archive('.', SOURCE_PATHS, join(out, 'source', 'viewer.tar.gz'));
 }
 // The host: its source is published per version. A screen runs its own build, so the page links the source for the version the screen
