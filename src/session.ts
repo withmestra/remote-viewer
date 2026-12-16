@@ -415,6 +415,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       if (!caps.clipboard || letGo) return false;
       let t: string | null = null;
       try { t = await bridge.read(); } catch { return false; }
+      if (letGo) return false; // control was handed back while the browser's clipboard question was open
       return t === null ? false : sendClip(t);
     },
     resize(width, height) {

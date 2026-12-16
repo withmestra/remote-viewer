@@ -70,7 +70,7 @@ function drawSwitcher(m: Model, a: Actions) {
   if (!on) { el.replaceChildren(); return; }
   // The bar's buttons must not take the keyboard from the picture: losing it would let go of Alt, and the switcher would close under the person's finger.
   if (!el.dataset.wired) { el.dataset.wired = '1'; el.addEventListener('mousedown', (e) => e.preventDefault()); }
-  el.replaceChildren(h('span', { class: 'sw-t', role: 'status' }, 'Switching windows: Tab steps, Enter chooses, Esc cancels'),
+  el.replaceChildren(h('span', { class: 'sw-t', role: 'status' }, 'Switching windows: Tab steps, Enter or a click chooses, Esc cancels.'),
     btn('sw-prev', 'quiet sm', 'Previous', () => a.shortcut('alt-tab-prev')), btn('sw-next', 'quiet sm', 'Next', () => a.shortcut('alt-tab-next')), btn('sw-done', 'primary sm', 'Choose', () => a.shortcut('alt-tab-done')));
 }
 

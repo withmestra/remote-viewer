@@ -124,6 +124,13 @@ describe('S1: a letter let go under Command is released whichever key Command is
   });
 });
 
+describe('releaseAll clears what was swallowed', () => {
+  it('a key swallowed to choose the switcher does not stay swallowed after focus is lost', () => {
+    const r = rig(); r.key('keydown', { key: 'Enter', code: 'Enter' }); r.handlers.get('blur')!({});
+    r.key('keydown', { key: 'Enter', code: 'Enter' }); expect(r.keys.map((k) => k.key)).toEqual(['Enter']);
+  });
+});
+
 describe('S6: Ctrl held while the clipboard question is open', () => {
   it('losing focus lets go at once, and the waiting paste key is never sent afterwards', async () => {
     let finish!: () => void; const gate = new Promise<void>((x) => { finish = x; });
@@ -134,6 +141,7 @@ describe('S6: Ctrl held while the clipboard question is open', () => {
     attachCanvasInput(canvas, session, { macCommand: false });
     const key = (type: string, k: any) => handlers.get(type)!({ code: 'KeyX', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, isComposing: false, getModifierState: () => false, preventDefault() {}, ...k });
     key('keydown', { key: 'Control', code: 'ControlLeft' }); key('keydown', { key: 'v', code: 'KeyV' }); // the clipboard question opens
+    await new Promise((r) => setTimeout(r, 0)); // the paste task has started and waits for the clipboard, as in a real browser
     handlers.get('blur')!({}); expect(released).toBe(1); // let go now, not when the question is answered
     finish(); await new Promise((r) => setTimeout(r, 20));
     expect(keys.map((k) => k.key)).toEqual(['Control']); // the paste's V was dropped with it

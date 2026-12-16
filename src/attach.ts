@@ -79,14 +79,19 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     if (paste && session.capabilities.clipboard) {
       // The screen's clipboard gets the local text first, then the paste key follows it.
       e.preventDefault();
-      queue(async () => { if (detached) return; await session.syncClipboard().catch(() => false); send(); });
+      queue(async () => {
+        // Anything can let go while the clipboard question is open: send the paste key only if nothing has been released or detached since it began.
+        if (detached) return; const at0 = epoch;
+        await session.syncClipboard().catch(() => false);
+        if (detached || at0 !== epoch) return; send();
+      });
       return;
     }
     if (chain) { if (session.capabilities.input) e.preventDefault(); queue(send); return; }
     if (send()) e.preventDefault();
   };
   // Everything is let go at once, also while a clipboard question is open (Ctrl must not stay down until it is answered), and the switcher closes with Alt.
-  const releaseAll = () => { const was = switching(); epoch++; releaseButtons(); underCommand.clear(); session.releaseKeys(); if (was) opts.onSwitcherClosed?.(); };
+  const releaseAll = () => { const was = switching(); epoch++; swallowed.clear(); releaseButtons(); underCommand.clear(); session.releaseKeys(); if (was) opts.onSwitcherClosed?.(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
   const onPageHide = () => releaseAll(); // Firefox sends no blur or key-up when a page is reloaded or left with a key held; the page's own end-of-life events are the last chance
   const noMenu = (e: Event) => e.preventDefault();
