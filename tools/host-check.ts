@@ -45,7 +45,7 @@ function mint(t: Spec = {}): string {
   return Buffer.concat([p, sig]).toString('base64url');
 }
 
-/** RH_TICKET_FILE=<file>: `watch` uses the ticket in it, made elsewhere, instead of signing one. Never printed; its session is the one it names. */
+/** RH_TICKET_FILE=<file>: `watch` and `try` use the ticket in it, made elsewhere, instead of signing one. Never printed; its session is the one it names. */
 function ready(): { wire: string; session: string } | null {
   const f = process.env.RH_TICKET_FILE; if (!f) return null;
   const wire = readFileSync(f, 'utf8').trim(), b = Buffer.from(wire, 'base64url');
@@ -207,8 +207,8 @@ const commands: Record<string, () => Promise<unknown>> = {
     while (!r.closed && Date.now() < until) await sleep(10);
     const res = { session, codec: seen(r), frames: r.frames, pointerShapes: r.shapes, closed: r.closed, screen: size(r), mbits: mbits(r.got, r.login, r.closed?.t ?? Date.now()) }; r.stream.close(); return res;
   },
-  /** One login attempt with a good ticket. */
-  try: () => attempt('good ticket', mint()),
+  /** One login attempt with a good ticket, or with RH_TICKET_FILE's. */
+  try: () => attempt('good ticket', ready()?.wire ?? mint()),
   /** What the host says it is: its version and the commit it was built from. */
   build: async () => {
     const r = await raw(mint()); r.stream.close(); let commit; try { commit = JSON.parse(r.peerInfo.platform_additions || '{}').mestra_commit; } catch { /* said below */ }
