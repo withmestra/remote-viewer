@@ -10,8 +10,8 @@ const hits = (text: string) => PRIVATE_PATTERNS.filter(([, re]) => new RegExp(re
 
 describe('private-detail patterns', () => {
   it.each([
-    ['private IPv4 address', 'target 192.168.1.109 now'], ['private IPv4 address', 'x=10.1.2.3'], ['private IPv4 address', '172.20.0.5'],
-    ['ssh command or user@host', 'ssh -n -o X host'], ['ssh command or user@host', 'user@192.168.1.5'],
+    ['private IPv4 address', 'target 192.168.7.7 now'], ['private IPv4 address', 'x=10.1.2.3'], ['private IPv4 address', '172.20.0.5'],
+    ['ssh command or user@host', 'ssh -n -o X host'], ['ssh command or user@host', 'user@192.168.7.8'],
     ['key file path', '-i $HOME/.ssh/key'], ['key file path', 'lab_ed25519'], ['key file path', 'server.pem'],
     ['private key block', '-----BEGIN OPENSSH PRIVATE KEY-----'], ['ssh host alias', 'HostKeyAlias=x'],
   ])('%s fires on %s', (what, text) => { expect(hits(text)).toContain(what); });
