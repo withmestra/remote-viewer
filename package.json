@@ -15,7 +15,8 @@
     "integration": "node tools/run-integration.mjs",
     "page": "node scripts/build-page.mjs",
     "e2e:shots": "node e2e/run.mjs shots",
-    "e2e:perf": "node e2e/run.mjs perf"
+    "e2e:perf": "node e2e/run.mjs perf",
+    "e2e:fixes": "node e2e/run.mjs fixes"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",

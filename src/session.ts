@@ -113,6 +113,8 @@ export interface Session {
   sendSpecialKey(k: SpecialKey): boolean;
   /** Release every key the screen believes is held (call on blur, hide, and before handing focus elsewhere). */
   releaseKeys(): void;
+  /** Hand control back (true) or take it again (false) without a new session: input and clipboard stop in both directions and the screen is asked to ignore both. */
+  setLetGo(letGo: boolean): void;
   /** Send text to the screen's clipboard. False when the session may not use the clipboard. */
   sendClipboard(text: string): boolean;
   /** Read the local clipboard through the bridge and send it. */
@@ -174,6 +176,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   const closed = new Promise<ViewerError | null>((r) => { resolveClosed = r; });
   const ctl = new AbortController();
   o.signal?.addEventListener('abort', () => ctl.abort(), { once: true });
+  if (o.signal?.aborted) ctl.abort();
   const sleep = o.sleep ?? defaultSleep;
   const keys = new KeyTracker();
   const bridge = o.clipboardBridge ?? browserClipboard();
@@ -192,6 +195,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     if (changed) o.onCapabilities?.(caps, describeSession({ state, stalled: stats.stalled, caps }));
   };
   refreshCaps();
+  let letGo = false;
   const effectiveMode = (): Mode => (caps.input ? 'control' : 'view');
 
   // Codec probe runs once, in parallel with the sockets.
@@ -229,6 +233,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       if (o.warmDecoder !== false) { const cs = await codecs.catch(() => null); if (cs) { pipeline = makePipeline(cs); pipeline.prewarm(); } }
       r = await hp;
     } catch (e) { pipeline?.close(); pipeline = null; throw e; }
+    if (ctl.signal.aborted) { r.stream.close(); pipeline?.close(); pipeline = null; throw new ViewerError('CANCELLED', 'cancelled'); }
     stream = r.stream; peerInfo = r.peerInfo;
     const d = peerInfo.displays?.[peerInfo.current_display ?? 0];
     origin = { x: d?.x ?? 0, y: d?.y ?? 0 };
@@ -263,7 +268,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
         origin = { x: dd?.x ?? 0, y: dd?.y ?? 0 };
       }
       else if (m.clipboard || m.multi_clipboards) {
-        if (!caps.clipboard) return;
+        if (!caps.clipboard || letGo) return;
         const text = incomingClipboardText(m);
         if (text !== null && text !== lastRemoteClip) { lastRemoteClip = text; bridge.write(text).catch(() => { /* the page lacks clipboard permission or focus */ }); }
       }
@@ -332,7 +337,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   const live = () => (stream && state === 'connected' ? stream : null);
   const sendClip = (text: string): boolean => {
     const s = live();
-    if (!s || !caps.clipboard) return false;
+    if (!s || !caps.clipboard || letGo) return false;
     lastRemoteClip = text; // the screen may echo it back
     return trySend(s, clipboardMessage(text));
   };
@@ -369,9 +374,17 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       const s = live(); const ms = keys.releaseAll();
       if (s) for (const m of ms) trySend(s, m);
     },
+    setLetGo(v) {
+      if (v === letGo) return;
+      letGo = v;
+      if (v) keys.releaseAll();
+      const s = stream; if (!s || state !== 'connected' || !caps.input) return;
+      const O = hbb.OptionMessage.BoolOption;
+      trySend(s, { misc: { option: { disable_keyboard: v ? O.Yes : O.No, ...(caps.clipboard ? { disable_clipboard: v ? O.Yes : O.No } : {}) } } });
+    },
     sendClipboard: sendClip,
     async syncClipboard() {
-      if (!caps.clipboard) return false;
+      if (!caps.clipboard || letGo) return false;
       let t: string | null = null;
       try { t = await bridge.read(); } catch { return false; }
       return t === null ? false : sendClip(t);

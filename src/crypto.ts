@@ -43,7 +43,7 @@ export class StreamCipher {
   constructor(private sendKey: Uint8Array, private recvKey: Uint8Array) {}
 
   static fromNegotiated(key: Uint8Array, isInitiator: boolean, t: KxTranscript): StreamCipher {
-    if (t.picked === 0) return new StreamCipher(key, key);
+    if (t.picked < 1) throw new ViewerError('PROTOCOL', 'the screen offered the old key exchange, which this viewer refuses');
     if (t.picked === 1) {
       const s = deriveSplitKeys(key, t);
       return isInitiator ? new StreamCipher(s.initiatorToResponder, s.responderToInitiator)
@@ -56,7 +56,7 @@ export class StreamCipher {
     return nacl.secretbox(plain, seqNonce(this.sendSeq), this.sendKey);
   }
   open(ct: Uint8Array): Uint8Array {
-    if (ct.byteLength <= 1) return ct; // the host's one-byte keepalive is not sealed
+    if (ct.byteLength <= 1) throw new ViewerError('PROTOCOL', 'frame too short to be sealed'); // keepalives are dropped by the stream before this
     this.recvSeq += 1n;
     const plain = nacl.secretbox.open(ct, seqNonce(this.recvSeq), this.recvKey);
     if (!plain) throw new ViewerError('PROTOCOL', 'decryption failed');

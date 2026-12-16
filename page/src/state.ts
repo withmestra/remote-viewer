@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the page shows, as a pure function of what is known. No DOM here: tests read it, view.ts draws it.
 export type Ending = 'you' | 'screen' | 'idle' | 'limit';
-export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
+export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'refused' | 'nopicture' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
 export type StepName = 'link' | 'found' | 'secure' | 'picture';
 
 export interface Model {
@@ -12,7 +12,12 @@ export interface Model {
   approval?: number;
   /** The wait the screen was given, for the bar that runs down. */
   approvalTotal?: number;
+  /** From the link: shown as unverified text. */
   name?: string; org?: string;
+  /** What the screen itself reports about itself (host name), once connected; capped and cleaned. */
+  screenName?: string;
+  /** The reason the screen gave when it closed the session. */
+  reason?: string;
   /** The session's mode: 'control' only when control was granted. */
   mode: 'view' | 'control';
   /** Control was asked for but not granted (a viewing-only session). */
@@ -65,10 +70,12 @@ export const spanText = (s?: number) => (s === undefined ? 'a while' : s >= 60 ?
 /** How long nothing has happened, in whole minutes once it is a minute or more. */
 const quiet = (m: Model) => { const s = m.idleSeconds === undefined || m.idleLeft === undefined ? undefined : m.idleSeconds - m.idleLeft; return s === undefined ? 'a while' : s >= 60 ? spanText(Math.floor(s / 60) * 60) : spanText(Math.floor(s)); };
 const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string; back?: boolean; support?: boolean; code?: string }> = {
-  declined: () => ({ title: 'The screen said no', text: "Someone at the screen pressed Don't allow. Nothing was shown to you." }),
+  declined: () => ({ title: 'The screen did not allow it', text: 'The screen refused permission, so nothing was shown to you. If someone was meant to approve it, ask them to try again.' }),
   noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
   unreachable: () => ({ title: "The screen didn't answer", text: 'It was online a moment ago, so it may have just dropped off the network. Check its Health, then try again.', code: 'R-104' }),
   identity: () => ({ title: 'Stopped: this might not be your screen', text: "The screen that answered couldn't prove it is yours, so nothing was connected and nothing was sent. Please tell support.", support: true, code: 'R-201' }),
+  refused: () => ({ title: 'The screen refused the session', text: "The usual reason is a link that was already used: each link opens one session, once. It can also be refused when the screen is on hold or expects another person. Start a new session from the screen's page.", code: 'R-203' }),
+  nopicture: () => ({ title: 'No picture arrived', text: 'The screen accepted the session but sent no picture, so it was ended. Try again from the screen’s page.', code: 'R-311' }),
   used: () => ({ title: 'This link has been used', text: "Each link opens one session, once, so reloading this page can't bring the session back. Start a new session from the screen's page." }),
   expired: () => ({ title: 'This link has expired', text: "Links only work for a few minutes after they are made. Start a new session from the screen's page." }),
   nolink: () => ({ title: 'Nothing to open here', text: "This page opens from a screen's page. Start View or Control there and the session opens in a new tab." }),
@@ -82,12 +89,19 @@ const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string
 
 const END: Record<Ending, (m: Model, w: Words) => { title: string; text: string }> = {
   you: () => ({ title: 'Session ended', text: 'Nobody is connected to the screen now.' }),
-  screen: (_m, w) => ({ title: `Ended at the screen or by ${w.operator}`, text: `Someone at the screen pressed End now, or ${w.operator} ended it. If you still need it, speak to the site first.` }),
+  screen: (m, w) => ({ title: `Ended at the screen or by ${w.operator}`, text: `Someone at the screen pressed End now, or ${w.operator} ended it${m.reason ? `. The screen said: “${m.reason}”` : ''}. If you still need it, speak to the site first.` }),
   idle: (m) => ({ title: `Ended after ${spanText(m.idleSeconds)} without activity`, text: "Nothing was lost. Start again from the screen's page." }),
   limit: (m) => ({ title: `Ended at the ${spanText(m.limitSeconds).replace(/s$/, '')} limit`, text: "You can start another session from the screen's page." }),
 };
 
+/** The source and licences dialog draws over any state, including errors and a page that failed to load its settings. */
 export function describe(m: Model, w: Words): View {
+  const v = describeState(m, w);
+  if (!m.licences) return v;
+  return { ...v, state: 'licences', toast: null, card: { kind: 'licences', id: 'licences', title: 'Source and licences', actions: ['close'], role: 'dialog' } };
+}
+
+function describeState(m: Model, w: Words): View {
   const base: View = { state: '', bar: 'session', mode: 'none', modePressed: 'view', keys: false, clipboard: false, quality: 'good', timer: '', picture: 'none', controlFrame: false, card: null, toast: null, fullscreenPill: false, capturing: false };
   if (m.phase === 'failed') {
     const e = ERR[m.failure ?? 'generic'](m, w);

@@ -15,6 +15,7 @@ describe('headers and markup', () => {
   it('referrer policy, nosniff and no framing', () => {
     const h = headersFor(cfg) as Record<string, string>;
     expect(h['Referrer-Policy']).toBe('no-referrer'); expect(h['X-Content-Type-Options']).toBe('nosniff');
+    expect(h['Strict-Transport-Security']).toMatch(/^max-age=\d{7,}; includeSubDomains$/);
   });
   it('the page has no inline script or style, no external origin and no event-handler attributes', () => {
     const html = readFileSync(new URL('../../page/index.html', import.meta.url), 'utf8');

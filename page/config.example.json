@@ -7,8 +7,8 @@
   "returnOrigins": [],
   "links": {
     "viewerSource": "source/viewer.tar.gz",
-    "viewerLicences": "source/NOTICE",
-    "hostSource": "source/host.tar.gz",
-    "hostLicences": "source/host.tar.gz"
+    "viewerLicences": "source/LICENSES.txt",
+    "hostSource": "source/host/",
+    "hostLicences": "source/host/"
   }
 }

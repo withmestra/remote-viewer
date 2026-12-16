@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fragment, bootAt } from './boot.js'; // must stay the first import: it removes the fragment from the address
 import { connect, attachCanvasInput, parseTicketInfo, type Session, type ViewerError } from '../../src/index.js';
-import { parseFragment, type Link } from './link.js';
+import { cleanText, consumeFragment, parseFragment, type Link } from './link.js';
 import { backUrl, parseConfig, pickRelay, type Config } from './config.js';
 import { describe, initial, lengthText, type Ending, type Failure, type Model, type StepName } from './state.js';
 import { draw, setBack, setHostVersion, type Actions } from './view.js';
@@ -9,12 +9,21 @@ import { draw, setBack, setHostVersion, type Actions } from './view.js';
 const configP: Promise<Config | null> = fetch('config.json').then((r) => (r.ok ? r.json() : null)).then(parseConfig, () => null);
 /** A laptop clock a couple of minutes out must not refuse a good link; the screen enforces the real expiry. */
 const CLOCK_SKEW_MS = 120_000;
+/** No picture this long after the login and the session is ended with a clear message. */
+const FIRST_PICTURE_MS = 15_000;
+/** The screen's own receive timeout is 30 s; a short drop in the network should not cost a new session. */
+const SILENCE_MS = 30_000;
 const m: Model = initial();
 let cfg: Config | null = null;
 let session: Session | null = null;
 let detachInput: (() => void) | null = null;
 let link: Link | null = null;
 let connectedAt = 0; let lastActivity = Date.now(); let approvalAt = 0; let userEnded = false; let pendingEnding: Ending | null = null;
+/** performance.now() at the login; the end time and the first-picture wait run from here, not from the first picture. */
+let loginAt = 0;
+let timer = 0;
+/** Counts starts: a start that was replaced (a new link opened in this tab) ends quietly. */
+let generation = 0;
 const words = () => ({ product: cfg?.product ?? 'Remote', operator: cfg?.operator ?? 'the service' });
 const render = () => draw(describe(m, words()), m, cfg, actions);
 const fail = (why: Failure, code?: string) => { m.phase = 'failed'; m.failure = why; m.at = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); if (code) m.code = code; render(); };
@@ -27,21 +36,23 @@ const actions: Actions = {
   cancel() { userEnded = true; abort.abort(); finish('you'); },
   mode(k) {
     if (!session?.capabilities.input) return;
-    m.letGo = k === 'view';
+    m.letGo = k === 'view'; session.setLetGo(m.letGo);
     if (m.letGo) { detachInput?.(); detachInput = null; } else if (!detachInput) { detachInput = attachCanvasInput(canvas, session); m.hint = true; }
-    render();
+    render(); if (!m.letGo) refocus();
   },
-  key(k) { session?.sendSpecialKey(k); },
+  key(k) { session?.sendSpecialKey(k); refocus(); },
   clipboard() { void session?.syncClipboard(); },
-  fullscreen() { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); },
+  fullscreen() { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); refocus(); },
   size() { m.actual = !m.actual; render(); },
-  gotIt() { m.hint = false; render(); canvas.focus(); },
+  gotIt() { m.hint = false; render(); canvas.focus({ preventScroll: true }); },
   stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); },
   licences(open) { m.licences = open; render(); if (!open) document.getElementById('open-lic')?.focus(); },
   back() { window.close(); setTimeout(() => { const c = document.querySelector('[data-act=back]'); if (c) c.textContent = 'You can close this tab'; }, 300); },
 };
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
-const abort = new AbortController();
+/** After a toolbar button the keyboard goes back to the picture, so the next key reaches the screen. */
+const refocus = () => { if (detachInput) canvas.focus({ preventScroll: true }); };
+let abort = new AbortController();
 
 // Esc pressed twice: the keyboard leaves the picture (a keyboard user is never trapped in it). The first Escape still reaches the screen.
 let lastEsc = 0;
@@ -51,14 +62,14 @@ document.getElementById('pic')!.addEventListener('keydown', (e) => {
   if (t - lastEsc < 700) { e.stopPropagation(); e.preventDefault(); document.getElementById('end')?.focus(); lastEsc = 0; } else lastEsc = t;
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.licences) actions.licences(false); else if (e.key === 'Escape' && m.endConfirm) actions.keepGoing(); });
-document.addEventListener('fullscreenchange', () => { m.fullscreen = document.fullscreenElement !== null; render(); if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
+document.addEventListener('fullscreenchange', () => { m.fullscreen = document.fullscreenElement !== null; render(); if (detachInput) refocus(); else if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
 for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) document.addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true });
 
 function mapFailure(e: ViewerError): Failure {
   switch (e.code) {
     case 'HOST_MISMATCH': case 'IDENTITY_INVALID': return 'identity';
     case 'NO_DECODER': return 'browser';
-    case 'TICKET_REFUSED': case 'LOGIN_FAILED': return 'used';
+    case 'TICKET_REFUSED': case 'LOGIN_FAILED': case 'REFUSED': return 'refused';
     case 'TICKET_INVALID': return 'badlink';
     case 'NO_PERMISSION': return 'declined';
     case 'HOST_OFFLINE': case 'UNREACHABLE': return 'unreachable';
@@ -72,26 +83,31 @@ function tick() {
     const left = link.approval - (Date.now() - approvalAt) / 1000;
     if (left > 0) { m.approval = left; render(); }
   }
-  if (m.phase !== 'live' || !session) return;
-  m.elapsed = (performance.now() - connectedAt) / 1000;
+  // The limits run from the login, not from the first picture: a screen that accepts and never draws is ended too.
+  if (!session || !loginAt || (m.phase !== 'live' && m.phase !== 'connecting')) return;
+  if (m.phase === 'connecting' && performance.now() - loginAt > FIRST_PICTURE_MS) { detachInput?.(); detachInput = null; session.disconnect(); fail('nopicture'); return; }
+  if (m.phase === 'live') m.elapsed = (performance.now() - connectedAt) / 1000;
   if (link?.ends !== undefined) m.left = link.ends - Date.now() / 1000;
-  if (link?.limit !== undefined) { m.limit = link.limit; if (m.left !== undefined) m.elapsed = Math.max(0, link.limit - m.left); }
+  if (link?.limit !== undefined) { m.limit = link.limit; if (m.left !== undefined && m.phase === 'live') m.elapsed = Math.max(0, link.limit - m.left); }
   if (m.left !== undefined && m.left <= 0) { m.limitSeconds = link?.limit; finish('limit'); return; }
   if (link?.idle) {
     m.idleSeconds = link.idle;
     const left = link.idle - (Date.now() - lastActivity) / 1000;
-    if (left <= 0) { m.idleSeconds = link.idle; finish('idle'); return; }
+    if (left <= 0) { finish('idle'); return; }
     m.idleLeft = left <= 60 ? left : undefined;
   }
+  if (m.phase !== 'live') return;
   m.stalled = session.stalled;
   render();
 }
 
-async function start() {
+async function start(text: string, first: boolean) {
+  const gen = ++generation; const mine = () => gen === generation;
   const hasVideo = typeof (globalThis as { VideoDecoder?: unknown }).VideoDecoder === 'function' && typeof (globalThis as { EncodedVideoChunk?: unknown }).EncodedVideoChunk === 'function' && typeof WebSocket === 'function';
-  const navType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type;
-  const parsed = parseFragment(fragment);
+  const navType = first ? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type : undefined;
+  const parsed = parseFragment(text);
   cfg = await configP;
+  if (!mine()) return;
   if (!parsed.ok) {
     if (parsed.why === 'empty') return fail(navType === 'reload' || navType === 'back_forward' ? 'used' : 'nolink');
     return fail('badlink');
@@ -107,46 +123,74 @@ async function start() {
   m.steps.link = performance.now() - bootAt;
   render();
   const mark = (name: StepName, t: number | undefined, origin: number | undefined) => { if (t !== undefined && origin !== undefined && m.steps[name] === undefined) m.steps[name] = t - origin; };
-  const timer = window.setInterval(tick, 1000);
+  window.clearInterval(timer); timer = window.setInterval(tick, 1000);
+  const mySignal = abort.signal;
+  let s: Session;
   try {
-    session = await connect({
+    s = await connect({
       idUrl: relay.idUrl, relayUrl: relay.relayUrl, serverKey: relay.serverKey, hostId: link.host, hostKey: link.hostKey, ticket: link.ticket, mode: link.mode, canvas,
-      handshakeTimeoutMs: link.approval ? Math.ceil((link.approval + 10) / 2) * 1000 : undefined, reconnect: false, signal: abort.signal,
-      onStats: (s) => {
-        const t = s.timestamps;
+      handshakeTimeoutMs: link.approval ? Math.ceil((link.approval + 10) / 2) * 1000 : undefined, reconnect: false, signal: mySignal, inboundTimeoutMs: SILENCE_MS,
+      onStats: (st) => {
+        if (!mine()) return;
+        const t = st.timestamps;
         mark('found', t.t_signed_key, t.t_connect_start); mark('secure', t.t_relay_paired, t.t_connect_start);
         if (t.t_relay_paired !== undefined && link?.approval && !approvalAt && t.t_login === undefined) { approvalAt = Date.now(); m.approval = link.approval; m.approvalTotal = link.approval; }
-        if (t.t_login !== undefined) { approvalAt = 0; m.approval = undefined; }
+        if (t.t_login !== undefined) { approvalAt = 0; m.approval = undefined; loginAt ||= performance.now(); }
         if (t.t_first_frame !== undefined && m.phase === 'connecting') {
           mark('picture', t.t_first_frame, t.t_connect_start);
           m.phase = 'live'; connectedAt = performance.now(); m.elapsed = 0; m.hint = m.mode === 'control';
           performance.mark('first-frame');
         }
-        if (s.width && s.height) (document.getElementById('pic') as HTMLElement).style.setProperty('--ar', String(s.width / s.height));
-        m.stalled = s.stalled; render();
+        if (st.width && st.height) (document.getElementById('pic') as HTMLElement).style.setProperty('--ar', String(st.width / st.height));
+        m.stalled = st.stalled; render();
       },
-      onCapabilities: (caps) => { m.viewOnly = link!.mode === 'control' && !caps.input; m.clipboard = caps.clipboard; render(); },
+      onCapabilities: (caps) => { if (!mine()) return; m.viewOnly = link!.mode === 'control' && !caps.input; m.clipboard = caps.clipboard; render(); },
     });
   } catch (err) {
+    if (!mine()) return;
     window.clearInterval(timer);
-    if (userEnded) return;
-    const e = err as ViewerError; const f = mapFailure(e);
-    return fail(f);
+    if (userEnded || mySignal.aborted) return;
+    return fail(mapFailure(err as ViewerError));
   }
+  // Cancel (or a newer link) came while the login was in flight: the session that just opened is closed at once.
+  if (!mine() || userEnded || mySignal.aborted) { s.disconnect(); return; }
+  session = s;
   m.viewOnly = link.mode === 'control' && !session.capabilities.input;
   m.mode = session.capabilities.input ? 'control' : 'view'; m.clipboard = session.capabilities.clipboard;
-  setHostVersion(typeof session.peerInfo.version === 'string' ? session.peerInfo.version : '');
+  const pi = session.peerInfo;
+  setHostVersion(typeof pi.version === 'string' ? cleanText(pi.version, 40) : '');
+  m.screenName = typeof pi.hostname === 'string' && pi.hostname ? cleanText(pi.hostname, 40) : undefined;
   render();
   if (session.capabilities.input) detachInput = attachCanvasInput(canvas, session);
   void session.closed.then((err) => {
+    if (!mine()) return;
     window.clearInterval(timer);
     if (m.phase === 'ended' || m.phase === 'failed') return;
     if (err === null) return finish(pendingEnding ?? 'you');
-    if (/^host closed/.test(err.message)) return finish('screen');
+    const why = /^host closed the session: (.*)$/.exec(err.message);
+    if (why) { m.reason = cleanText(why[1]!, 40) || undefined; return finish('screen'); }
     detachInput?.(); detachInput = null;
     fail('lost');
   });
   if (m.phase === 'live') render();
 }
+
+/** A new link opened in a tab that is already open: the old session ends, the page starts afresh with the new link. */
+function restart(text: string) {
+  userEnded = true; abort.abort(); abort = new AbortController();
+  detachInput?.(); detachInput = null;
+  session?.disconnect(); session = null;
+  window.clearInterval(timer);
+  Object.assign(m, initial());
+  link = null; loginAt = 0; approvalAt = 0; userEnded = false; pendingEnding = null; connectedAt = 0; lastActivity = Date.now();
+  setBack(null); setHostVersion('');
+  if (document.fullscreenElement) void document.exitFullscreen();
+  render();
+  void start(text, false);
+}
+window.addEventListener('hashchange', () => {
+  if (location.hash.length <= 1) return;
+  restart(consumeFragment(location, history)); // taken and removed from the address in the same turn
+});
 render();
-void start();
+void start(fragment, true);

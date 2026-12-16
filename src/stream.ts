@@ -29,6 +29,8 @@ export class WsStream {
       try {
         if (!(ev.data instanceof ArrayBuffer)) throw new ViewerError('PROTOCOL', 'non-binary WebSocket frame');
         if (ev.data.byteLength > MAX_FRAME_BYTES) throw new ViewerError('LIMIT', `frame of ${ev.data.byteLength} bytes exceeds the limit`);
+        // The host's one-byte keepalive is not sealed and is not activity: only frames that open count.
+        if (this.cipher && ev.data.byteLength <= 1) return;
         let payload: Uint8Array = new Uint8Array(ev.data);
         if (this.cipher) payload = this.cipher.open(payload);
         if (this.onFrame) return this.onFrame(payload);

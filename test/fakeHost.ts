@@ -28,6 +28,10 @@ export class FakeHost {
   ticketLogins: string[] = [];
   /** Someone at the screen takes this long to press Allow (the login answer is held back). */
   loginDelayMs = 0;
+  /** Called as the host reaches each step of a connection: the id server's answer, the relay request, the key, the login. */
+  /** Holds the answer to a step this many ms, so a test can act while the viewer waits for it. */
+  holdMs: Partial<Record<'id' | 'request' | 'key', number>> = {};
+  onStage: ((stage: 'id' | 'request' | 'key' | 'login') => void) | null = null;
   /** When set, the login is answered with this error text instead (for example 'No permission' for Don't allow). */
   loginRefusal = '';
   /** When set, the host answers refresh_video only with this many frames (0 = never answers, like a frozen link). */
@@ -68,7 +72,9 @@ export class FakeHost {
       if (this.mode === 'bad-sig') pk = this.signedIdPk(this.hostId, this.hostSign.publicKey, nacl.sign.keyPair().secretKey);
       else if (this.mode === 'wrong-id') pk = this.signedIdPk('999999999', this.hostSign.publicKey, this.server.secretKey);
       else if (this.mode !== 'no-pk') pk = this.signedIdPk(this.hostId, this.hostSign.publicKey, this.server.secretKey);
-      send({ relay_response: { uuid: this.uuid, relay_server: 'x', ...(pk ? { pk } : {}) } });
+      const reply = () => { if (ws.readyState === 1) send({ relay_response: { uuid: this.uuid, relay_server: 'x', ...(pk ? { pk } : {}) } }); };
+      this.onStage?.('id');
+      if (this.holdMs.id) setTimeout(reply, this.holdMs.id); else reply();
     });
   }
 
@@ -83,9 +89,11 @@ export class FakeHost {
       if (stage === 'request') {
         const m = hbb.RendezvousMessage.decode(buf); this.rendezvous.push(m);
         if (m.request_relay?.uuid !== this.uuid) return ws.close(1008);
-        stage = 'key';
+        stage = 'key'; this.onStage?.('request');
         if (this.mode === 'hash-without-signed-id') return send({ hash });
-        return send({ signed_id: { id: this.mode === 'unsigned-host-id' ? hbb.IdPk.encode({ id: this.hostId, pk: this.hostBox.publicKey }).finish() : this.signedIdPk(this.hostId, this.hostBox.publicKey, this.hostSign.secretKey, 1) } });
+        const signedId = () => { if (ws.readyState === 1) send({ signed_id: { id: this.mode === 'unsigned-host-id' ? hbb.IdPk.encode({ id: this.hostId, pk: this.hostBox.publicKey }).finish() : this.signedIdPk(this.hostId, this.hostBox.publicKey, this.hostSign.secretKey, 1) } }); };
+        if (this.holdMs.request) setTimeout(signedId, this.holdMs.request); else signedId();
+        return;
       }
       if (cipher) buf = cipher.open(buf);
       const m = hbb.Message.decode(buf);
@@ -94,11 +102,14 @@ export class FakeHost {
         const key = nacl.box.open(pk.symmetric_value, new Uint8Array(24), pk.asymmetric_value, this.hostBox.secretKey);
         if (!key) return ws.close();
         cipher = StreamCipher.fromNegotiated(key, false, { initiatorPk: pk.asymmetric_value, responderPk: this.hostBox.publicKey, advertised: 1, picked: pk.kx_version });
-        stage = 'login'; return send({ hash });
+        stage = 'login'; this.onStage?.('key');
+        if (this.holdMs.key) setTimeout(() => { if (ws.readyState === 1) send({ hash }); }, this.holdMs.key); else send({ hash });
+        return;
       }
       if (stage === 'login' && m.login_request) {
-        const lr = m.login_request; this.logins.push(lr); this.loginCount++;
+        const lr = m.login_request; this.logins.push(lr); this.loginCount++; this.onStage?.('login');
         const answer = () => {
+        if (ws.readyState !== 1) return; // the viewer left while someone was deciding
         if (this.loginRefusal) return send({ login_response: { error: this.loginRefusal } });
         const pw = Buffer.from(lr.password ?? []);
         if (pw.length === 195 || pw.length === 196) {

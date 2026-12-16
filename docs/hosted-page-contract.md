@@ -18,6 +18,14 @@ The first thing the page does, before any other code runs, is `history.replaceSt
 memory only; it is never logged, stored or sent anywhere. The ticket goes to exactly one place: the host's login, inside the
 encrypted channel, after the host's key has been checked.
 
+**Browser history.** `replaceState` removes the fragment from the address bar, the page's own history entry and everything the page can read,
+but **Chrome's browsing-history database can still keep the full `#ticket=...` address** from the moment the tab opened it (seen in a probe). The page
+cannot prevent that. What limits the harm: a ticket is single use and expires after 5 minutes, so once the session has started the stored copy is
+worthless; only a ticket from a start that was cancelled, never used, offline or refused is still valid for the rest of its 5 minutes. A hand-over by
+`postMessage` from the opening page would avoid the address altogether; it is not part of this contract yet.
+
+**A link opened in a tab that already shows the viewer.** The page listens for `hashchange`: it takes the new fragment and removes it from the address at once, ends any session in that tab, and starts again with the new link.
+
 ## 2. Fields
 
 | Name | Required | Value | Notes |
@@ -25,10 +33,10 @@ encrypted channel, after the host's key has been checked.
 | `ticket` | yes | the session ticket exactly as the broker returns it: base64url, no padding, 195 or 196 characters | Single use. The page reads its permission bits and expiry only to choose the controls and to refuse an expired link without connecting; the host enforces it. |
 | `host` | yes | the screen's id on the relay (`hostId` from the broker): 1 to 64 of `A-Z a-z 0-9 _ -` | |
 | `mode` | yes | `view` or `control` | What the person asked for. A ticket without control, or a screen without input, makes the session view only whatever this says. |
-| `hostKey` | yes for Mestra | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | Optional for the page, but the broker always has it for an installed host, so Mestra always sends it. If present and the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
-| `relay` | no | the relay's public relay URL (`relayUrl` from the broker), `wss://...` | A **selector, not an address**. It must equal (ignoring one trailing `/`) the `relayUrl` of an entry in the page's own allow-list (`config.json`, section 4); otherwise the page refuses with "unknown connection point" and sends nothing. Absent: the page's default entry. |
+| `hostKey` | **yes** | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | **Required.** A link with no `hostKey`, an empty one (`hostKey=`) or a malformed one is refused ("This link isn't complete") before anything connects: without the pin, whoever can sign for an id on the relay could stand in the middle. (The engine in `src/` keeps it optional for other users; the page does not.) If the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
+| `relay` | no | the relay's public relay URL (`relayUrl` from the broker), `wss://...` (`ws://` only for `localhost`, `127.0.0.1` or `[::1]`) | A **selector, not an address**. It must equal (ignoring one trailing `/`) the `relayUrl` of an entry in the page's own allow-list (`config.json`, section 4); otherwise the page refuses with "unknown connection point" and sends nothing. Absent: the page's default entry. |
 | `session` | no | the Mestra session id (UUID) | Display and support only. |
-| `name` | no | the screen's name | Shown in the bar. Display only (text, never markup), cut to 120 characters. |
+| `name` | no | the screen's name | Shown in the bar as **unverified text**: control, format and bidirectional characters are removed, whitespace is folded and it is cut to 80 characters. **The name is not proof of anything**: the link is not signed, so anyone who can make a valid link for their own screen can put any name on it. The page therefore shows, beside it, what the screen itself reports ("Screen reports: ..."). Do not rely on `name` or `org` to tell people which screen they are on until the broker signs them. |
 | `org` | no | the organisation's name | As `name`. |
 | `ends` | no | Unix seconds: when the session must end (`StartedAt + MaxLengthS`) | The page counts down to it, warns at 2 minutes and ends the session itself at zero ("Ended at the N minute limit"). |
 | `limit` | no | the maximum session length in seconds | With `ends`, the timer reads `04:12 of 60:00`; without it, `55:48 left`. |
@@ -74,8 +82,14 @@ Set by whoever serves the page, never by a link:
 }
 ```
 
-The server's CSP `connect-src` must list the same relay origins (and nothing else): `page/headers.md`. The page refuses to connect to a relay that is
-not in `relays`, and the browser would refuse it anyway.
+The server's CSP `connect-src` must list the same relay origins (and nothing else): `page/headers.mjs` (`node page/headers.mjs config.json` prints every header, including `Strict-Transport-Security`). The page refuses to connect to a relay that is
+not in `relays`, and the browser would refuse it anyway. A relay URL may be `ws://` only for `localhost`, `127.0.0.1` or `[::1]`.
+
+**Source and licences.** The build (`scripts/build-page.mjs`) refuses a dirty git tree, writes `source/viewer.tar.gz` (an export of the committed files the licence needs, no
+git history), `source/LICENSES.txt` (the notice plus the full licence text of every bundled package and the icons) and, with `--host-repo`, the host source for **one exact
+commit** under `source/host/<version>-<commit>.tar.gz` with its licence texts, and lists it in `links.hostBuilds`. The page shows the host source only when the version the
+screen reports matches a `hostBuilds` entry (with its commit); otherwise it says plainly that this page does not hold that version's source. The build also fails when the
+archive holds a private address, ssh detail, key file or any name on the operator's private list (`--deny-names`).
 
 ## 5. Mapping of results
 
@@ -112,7 +126,7 @@ CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk
 Minimal link (the fragment after `#`):
 
 ```
-ticket=AgobLD1OX0prjH2eDxorPE2qqqqqu7tMzI3d7u7u7u7uASNFZ4mrTN6PASNFZ4mrzQMAAAAAa0nSAAAAAABrSdMsBwcHBwcHBwcHBwcHBwcHBwFU0KzAbkmut_UMvJoBHQx6lS3d1bnB2pgFPEdFMOtH9X1o_RL_7AM_joMbbiSYA3PZry1maJyCGXLhnvfRD8QK&host=123456789&mode=view
+ticket=AgobLD1OX0prjH2eDxorPE2qqqqqu7tMzI3d7u7u7u7uASNFZ4mrTN6PASNFZ4mrzQMAAAAAa0nSAAAAAABrSdMsBwcHBwcHBwcHBwcHBwcHBwFU0KzAbkmut_UMvJoBHQx6lS3d1bnB2pgFPEdFMOtH9X1o_RL_7AM_joMbbiSYA3PZry1maJyCGXLhnvfRD8QK&host=123456789&mode=view&hostKey=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk
 ```
 
 Full link (the fragment after `#`):
@@ -125,4 +139,4 @@ Decoded full link: `mode=control`, `relay=wss://remote.example.org/ws/relay`, `s
 `name=Kingsway L1 lobby`, `org=Harbour & Vine`, `ends=1800003600`, `limit=3600`, `idle=600`, `approval=60`, `back=https://app.example.org/screens/123`.
 
 Refused (each gives "This link isn't complete" and no connection): no `ticket`; `ticket` of the wrong length or with `=` padding; `host=a/b`;
-`mode=shell`; no `mode`; `relay=https://x`; `hostKey=AAAA`; `hostKey` with `=` padding; `v=2`; `session=nope`; `ends=-5`; `back=http://a.b/`.
+`mode=shell`; no `mode`; `relay=https://x`; no `hostKey`; `hostKey=` (empty); `hostKey=AAAA`; `hostKey` with `=` padding; `v=2`; `session=nope`; `ends=-5`; `back=http://a.b/`.

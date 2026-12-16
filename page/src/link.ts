@@ -8,10 +8,10 @@ export interface Link {
   mode: 'view' | 'control';
   /** The relay the link was made for (exact relay URL); absent = the page's default. */
   relay?: string;
-  /** The host's own ed25519 public key (base64url, 32 bytes). When present a different host is refused before the ticket is sent. */
-  hostKey?: string;
+  /** The host's own ed25519 public key (base64url, 32 bytes). Required: a link without it is refused, so a host that cannot prove it is the one the link was made for never sees the ticket. */
+  hostKey: string;
   session?: string;
-  /** Display only. */
+  /** Display only, and not proof of anything: the link is not signed. Cleaned and capped. */
   name?: string; org?: string;
   /** Unix seconds: the session's hard end, and its maximum length in seconds. */
   ends?: number; limit?: number;
@@ -29,7 +29,10 @@ const HOST = /^[A-Za-z0-9_-]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const KNOWN = ['v', 'ticket', 'host', 'mode', 'relay', 'hostKey', 'session', 'name', 'org', 'ends', 'limit', 'idle', 'approval', 'back'] as const;
 
-const clip = (s: string, n: number) => Array.from(s).slice(0, n).join('');
+/** Display text from a link: control, format and bidirectional characters removed, spaces folded, at most n characters. */
+export const cleanText = (s: string, n: number) => Array.from(s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, n).join('');
+/** ws:// is for a relay on the same machine only; everything else is wss://. */
+export const relayUrlOk = (u: string) => /^wss:\/\/[^\s/]+(\/\S*)?$/.test(u) || /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/\S*)?$/.test(u);
 const int = (s: string | null, max: number) => (s === null || s === '' ? undefined : /^\d{1,10}$/.test(s) && Number(s) <= max ? Number(s) : NaN);
 
 /** Reads a fragment (with or without the leading #). Unknown fields are ignored; a known field that is malformed refuses the link. */
@@ -45,15 +48,15 @@ export function parseFragment(fragment: string): ParsedLink {
   if (!HOST.test(host)) return bad('host');
   const mode = p.get('mode');
   if (mode !== 'view' && mode !== 'control') return bad('mode');
-  const link: Link = { ticket, host, mode };
+  const hk = p.get('hostKey') ?? '';
+  if (!B64URL.test(hk) || hk.length !== 43) return bad('hostKey');
+  const link: Link = { ticket, host, mode, hostKey: hk };
   const relay = p.get('relay');
-  if (relay) { if (relay.length > 300 || !/^wss?:\/\/[^\s]+$/.test(relay)) return bad('relay'); link.relay = relay; }
-  const hk = p.get('hostKey');
-  if (hk) { if (!B64URL.test(hk) || hk.length !== 43) return bad('hostKey'); link.hostKey = hk; }
+  if (relay) { if (relay.length > 300 || !relayUrlOk(relay)) return bad('relay'); link.relay = relay; }
   const session = p.get('session');
   if (session) { if (!UUID.test(session)) return bad('session'); link.session = session.toLowerCase(); }
-  const name = p.get('name'); if (name) link.name = clip(name, 120);
-  const org = p.get('org'); if (org) link.org = clip(org, 120);
+  const name = p.get('name') ? cleanText(p.get('name')!, 80) : ''; if (name) link.name = name;
+  const org = p.get('org') ? cleanText(p.get('org')!, 80) : ''; if (org) link.org = org;
   const back = p.get('back'); if (back) { if (back.length > 500 || !/^https:\/\/[^\s]+$/.test(back)) return bad('back'); link.back = back; }
   for (const [k, max] of [['ends', 4e10], ['limit', 86400], ['idle', 86400], ['approval', 600]] as const) {
     const n = int(p.get(k), max);

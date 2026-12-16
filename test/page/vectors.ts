@@ -6,4 +6,4 @@ export const HOST_KEY = Buffer.alloc(32, 9).toString('base64url'); // CQkJ...CQk
 export const SESSION = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 export const RELAY = 'wss://remote.example.org/ws/relay';
 export const FULL = `ticket=${TICKET}&host=123456789&mode=control&relay=${encodeURIComponent(RELAY)}&hostKey=${HOST_KEY}&session=${SESSION}&name=${encodeURIComponent('Kingsway L1 lobby')}&org=${encodeURIComponent('Harbour & Vine')}&ends=1800003600&limit=3600&idle=600&approval=60&back=${encodeURIComponent('https://app.example.org/screens/123')}`;
-export const MINIMAL = `ticket=${TICKET}&host=123456789&mode=view`;
+export const MINIMAL = `ticket=${TICKET}&host=123456789&mode=view&hostKey=${HOST_KEY}`;

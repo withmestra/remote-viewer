@@ -4,17 +4,38 @@ import type { Session } from './session.js';
 import { canvasToRemote } from './input.js';
 
 /** `movesOnly` sends pointer moves and nothing else (no buttons, wheel or keys). Returns a detach function. */
-export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, opts: { movesOnly?: boolean } = {}): () => void {
+export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, opts: { movesOnly?: boolean; /** Send the Command key as Control (default on a Mac). */ macCommand?: boolean } = {}): () => void {
+  const mac = opts.macCommand ?? (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || ''));
+  let detached = false;
   let latest: { x: number; y: number } | null = null; let queued = false;
   const flush = () => { queued = false; if (latest) { session.sendMouse({ type: 'move', ...latest }); latest = null; } };
   const at = (e: MouseEvent) => canvasToRemote(canvas.getBoundingClientRect(), e.clientX, e.clientY, session.remoteSize());
   const onMove = (e: PointerEvent) => { const p = at(e); if (!p) return; latest = p; if (!queued) { queued = true; requestAnimationFrame(flush); } };
-  const button = (e: PointerEvent) => (e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left') as 'left' | 'right' | 'middle';
-  const onDown = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'down', button: button(e), ...p }); e.preventDefault(); };
-  const onUp = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'up', button: button(e), ...p }); e.preventDefault(); };
+  const name = (b: number) => (b === 2 ? 'right' : b === 1 ? 'middle' : 'left') as 'left' | 'right' | 'middle';
+  // Buttons the screen believes are down: every one gets its release, wherever the pointer ends up.
+  const held = new Map<'left' | 'right' | 'middle', { x: number; y: number }>();
+  let last: { x: number; y: number } = { x: 0, y: 0 };
+  const onDown = (e: PointerEvent) => {
+    e.preventDefault();
+    // A click on the picture gives it the keyboard.
+    try { canvas.focus({ preventScroll: true }); } catch { /* not focusable */ }
+    try { canvas.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
+    const p = at(e); if (!p) return;
+    last = p; const b = name(e.button);
+    if (session.sendMouse({ type: 'down', button: b, ...p })) held.set(b, p);
+  };
+  const onUp = (e: PointerEvent) => {
+    e.preventDefault();
+    const b = name(e.button); if (!held.has(b)) return;
+    const p = at(e) ?? held.get(b)!; last = p; held.delete(b);
+    session.sendMouse({ type: 'up', button: b, ...p });
+  };
+  const releaseButtons = () => { for (const [b, p] of held) session.sendMouse({ type: 'up', button: b, ...(last ?? p) }); held.clear(); };
   const onWheel = (e: WheelEvent) => { session.sendMouse({ type: 'wheel', x: Math.sign(e.deltaX), y: -Math.sign(e.deltaY) }); e.preventDefault(); };
   const modsOf = (e: KeyboardEvent, altGraph: boolean) =>
-    [e.ctrlKey && !altGraph && 'Control', e.altKey && !altGraph && 'Alt', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+    [(e.ctrlKey || (mac && e.metaKey)) && !altGraph && 'Control', e.altKey && !altGraph && 'Alt', !mac && e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+  // Browsers on a Mac give no keyup for a letter released while Command is held: remember them and release them with Command.
+  const underCommand = new Map<string, KeyboardEvent>();
   // While a paste waits for the clipboard hand-off (the browser may prompt for permission), later key events queue
   // behind it, so the keys reach the screen in the order they were typed and no key is left held.
   let chain: Promise<void> | null = null;
@@ -26,28 +47,40 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     if (e.isComposing) return; // IME text arrives as its own events
     const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
     const paste = down && !altGraph && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v';
-    const send = () => session.sendKey({ key: e.key, code: e.code, down, altGraph, modifiers: modsOf(e, altGraph) });
+    const isMeta = e.key === 'Meta';
+    const key = mac && isMeta ? 'Control' : e.key, code = mac && isMeta ? e.code.replace('Meta', 'Control') : e.code;
+    if (mac && !isMeta && e.metaKey) { if (down) underCommand.set(e.code, e); else underCommand.delete(e.code); }
+    const send = () => {
+      if (detached) return false;
+      const ok = session.sendKey({ key, code, down, altGraph, modifiers: modsOf(e, altGraph) });
+      if (mac && isMeta && !down) for (const [c, ev] of underCommand) session.sendKey({ key: ev.key, code: c, down: false, altGraph: false, modifiers: [] });
+      if (mac && isMeta && !down) underCommand.clear();
+      return ok;
+    };
     if (paste && session.capabilities.clipboard) {
       // The screen's clipboard gets the local text first, then the paste key follows it.
       e.preventDefault();
-      queue(async () => { await session.syncClipboard().catch(() => false); send(); });
+      queue(async () => { if (detached) return; await session.syncClipboard().catch(() => false); send(); });
       return;
     }
     if (chain) { if (session.capabilities.input) e.preventDefault(); queue(send); return; }
     if (send()) e.preventDefault();
   };
-  const releaseAll = () => { if (chain) queue(() => session.releaseKeys()); else session.releaseKeys(); };
+  const releaseAll = () => { releaseButtons(); underCommand.clear(); if (chain && !detached) queue(() => session.releaseKeys()); else session.releaseKeys(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);
   canvas.addEventListener('pointermove', onMove);
   if (!opts.movesOnly) {
     canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', releaseButtons); canvas.addEventListener('lostpointercapture', releaseButtons);
     canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
     canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
     canvas.addEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
   }
   return () => {
+    detached = true; // a paste still waiting on the clipboard prompt must not send its key after this
+    canvas.removeEventListener('pointercancel', releaseButtons); canvas.removeEventListener('lostpointercapture', releaseButtons);
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
     canvas.removeEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);

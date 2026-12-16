@@ -2,7 +2,7 @@
 // Draws a View (see state.ts) into the static page skeleton. Text only ever goes in with textContent.
 import { ICONS } from './icons.js';
 import type { Card, Model, View } from './state.js';
-import type { Config } from './config.js';
+import { DEFAULT_CONFIG, hostBuildFor, type Config } from './config.js';
 
 export interface Actions {
   end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; key(k: 'ctrl-alt-del' | 'lock-screen' | 'alt-tab'): void;
@@ -30,19 +30,23 @@ function setTimer(el: HTMLElement, text: string) {
   el.replaceChildren(a ?? '', ...(b ? [h('small', { class: 'hide-s' }, ` of ${b}`)] : []));
 }
 let lastCard = '';
+let wired = false;
 let back: string | null = null;
 export const setBack = (u: string | null) => { back = u; };
 export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   const root = $('root');
+  // The buttons that are always in the page are wired once, so Cancel works in the state it is shown in.
+  if (!wired) { wired = true; $('cancel').onclick = a.cancel; $('end').onclick = a.end; }
   root.dataset.state = v.state;
   root.toggleAttribute('data-fs', m.fullscreen && m.phase === 'live');
   $('bar').hidden = v.bar === 'none';
   $('cancel').hidden = v.bar !== 'connecting';
   $('end').hidden = v.bar !== 'session';
-  $('end').hidden = v.bar !== 'session';
   $('tools').hidden = v.bar !== 'session';
   const nameEl = $('name'), orgEl = $('org');
-  nameEl.textContent = m.name ?? ''; orgEl.textContent = m.org ?? '';
+  // The link is not signed, so its name is shown as the link's word, beside what the screen says about itself.
+  nameEl.textContent = m.name ?? ''; nameEl.title = m.name ? 'This name comes from the link and is not checked' : '';
+  orgEl.textContent = [m.org, m.screenName ? `Screen reports: ${m.screenName}` : ''].filter(Boolean).join(' · ');
   $('h1').textContent = m.name ? `Remote session: ${m.name}` : 'Remote session';
   if (cfg?.logo && !$('logo').getAttribute('src')) { $('logo').setAttribute('src', cfg.logo); if (cfg.logoDark) $('logo-dark').setAttribute('srcset', cfg.logoDark); $('logo-wrap').hidden = false; }
 
@@ -51,8 +55,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
     const t = $('tools');
     if (t.dataset.sig !== sig) {
       const hadFocus = t.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
-      const end = $('end'); end.replaceChildren(icon('power'), h('span', {}, 'End', h('span', { class: 'hide-s' }, ' session'))); end.onclick = a.end;
-      $('cancel').onclick = a.cancel;
+      const end = $('end'); end.replaceChildren(icon('power'), h('span', {}, 'End', h('span', { class: 'hide-s' }, ' session')));
       t.dataset.sig = sig; t.replaceChildren();
       if (v.mode === 'switch') {
         const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mode' });
@@ -136,12 +139,13 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
     card.append(ol);
   }
   if (c.progress !== undefined) { const i = h('i'); card.append(h('div', { class: 'bar', 'aria-hidden': 'true' }, i)); (i as HTMLElement).style.width = `${Math.round(c.progress * 100)}%`; }
-  if (c.id === 'licences' && cfg) {
+  if (c.id === 'licences') {
+    cfg = cfg ?? DEFAULT_CONFIG;
     const dd = (...kids: (Node | string)[]) => h('dd', {}, ...kids);
     const link = (href: string, t: string) => h('a', { href, rel: 'noopener noreferrer', target: '_blank' }, t);
     card.append(h('p', { class: 'small' }, `${cfg.product} includes modified open-source software, under the GNU Affero General Public License v3. You can get the exact source of what is running.`),
       h('dl', { class: 'lic' }, h('dt', {}, 'This page'), dd(`${cfg.product} viewer ${__VIEWER_VERSION__} · `, link(cfg.links.viewerSource, 'source'), ' · ', link(cfg.links.viewerLicences, 'licences')),
-        h('dt', {}, 'On the screen'), dd(`${cfg.product} host${hostVersion ? ' ' + hostVersion : ''} · `, link(cfg.links.hostSource, 'source'), ' · ', link(cfg.links.hostLicences, 'licences'))),
+        h('dt', {}, 'On the screen'), hostLine(cfg, dd, link)),
       h('p', { class: 'sum' }, `${cfg.product} is not affiliated with or endorsed by the authors of the software it includes. Their names and notices are in the licences.`));
   }
   if (c.code) card.append(h('p', { class: 'code' }, c.code));
@@ -160,6 +164,15 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
     if (!back) for (const b of acts.querySelectorAll<HTMLAnchorElement>('a[data-act=back]')) b.addEventListener('click', (e) => { e.preventDefault(); a.back(); });
   }
   if (opening && c.role === 'dialog') (card.querySelector('button') as HTMLElement | null)?.focus();
+}
+/** The host line: its source for the version the screen reports, or a plain statement that this page does not hold it. */
+function hostLine(cfg: Config, dd: (...k: (Node | string)[]) => HTMLElement, link: (href: string, t: string) => HTMLElement): HTMLElement {
+  const name = `${cfg.product} host${hostVersion ? ' ' + hostVersion : ''}`;
+  const builds = cfg.links.hostBuilds;
+  if (!builds) return dd(`${name} · `, link(cfg.links.hostSource, 'source'), ' · ', link(cfg.links.hostLicences, 'licences'));
+  const b = hostVersion ? hostBuildFor(cfg, hostVersion) : null;
+  if (b) return dd(`${name} · commit ${b.commit.slice(0, 12)} · `, ...(b.source ? [link(b.source, 'source'), ' · '] : []), link(b.licences, 'licences'));
+  return dd(`${name} · the source for this version is not published on this page${cfg.links.support ? '. Ask for it at ' : '.'}`, ...(cfg.links.support ? [link(cfg.links.support, 'support')] : []));
 }
 export let hostVersion = '';
 export const setHostVersion = (v: string) => { hostVersion = v; };

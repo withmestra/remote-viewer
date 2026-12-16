@@ -15,6 +15,7 @@ export function csp(cfg) {
 export function headersFor(cfg) {
   return {
     'Content-Security-Policy': csp(cfg),
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
     'Cross-Origin-Opener-Policy': 'same-origin',

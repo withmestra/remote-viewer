@@ -104,10 +104,12 @@ const S: Scenario[] = [
   { name: 'limit', wait: 'limit', hash: live({ ends: now() + 100 }), act: waitFrame },
   { name: 'fullscreen', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=fs]'); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'fullscreen'); } },
   { name: 'licences', wait: 'view', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.click('#open-lic'); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'licences'); } },
+  { name: 'licences-error', wait: 'err-badlink', end: 'licences', hash: () => 'ticket=abc&host=1&mode=view', act: async (p) => { await p.click('#open-lic'); } },
+  { name: 'licences-connecting', wait: 'connecting', end: 'licences', setup: (r) => { r.host.loginDelayMs = 60000; }, hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await p.click('#open-lic'); } },
   { name: 'end-confirm', wait: 'view', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.click('#end'); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'end-confirm'); } },
   { name: 'ended-you', wait: 'view', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.click('#end'); await p.click('[data-act=confirm-end]'); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'ended-you'); } },
   { name: 'ended-you-back', wait: 'view', hash: (r) => frag(r, { mode: 'view', back: 'https://app.example.org/screens/123' }), act: async (p) => { await waitFrame(p); await p.click('#end'); await p.click('[data-act=confirm-end]'); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'ended-you'); const a = await p.getAttribute('[data-act=back]', 'href'); const t = await p.textContent('[data-act=back]'); if (a !== 'https://app.example.org/screens/123' || !/Back to the screen/.test(t ?? '')) throw new Error(`back link wrong: ${a} ${t}`); } },
-  { name: 'ended-screen', wait: 'view', hash: (r) => frag(r, { mode: 'view' }), act: async (p, r) => { await waitFrame(p); r.pump.stop = true; r.host.push({ misc: { close_reason: 'ended at the screen' } }); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'ended-screen'); } },
+  { name: 'ended-screen', wait: 'view', hash: (r) => frag(r, { mode: 'view' }), act: async (p, r) => { await waitFrame(p); r.pump.stop = true; r.host.push({ misc: { close_reason: 'Closed by operator' } }); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'ended-screen'); } },
   { name: 'ended-idle', wait: 'ended-idle', hash: live({ idle: 2 }), act: async (p) => { await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'ended-idle', null, { timeout: 15000 }); } },
   { name: 'ended-limit', wait: 'ended-limit', hash: live({ ends: now() + 2, limit: 3600, idle: undefined }) },
   { name: 'err-lost', wait: 'control-hint', end: 'err-lost', hash: live(), act: async (p, r) => { await waitFrame(p); r.pump.stop = true; for (const s of r.host.sockets) s.terminate(); } },
@@ -115,7 +117,8 @@ const S: Scenario[] = [
   { name: 'err-noanswer', wait: 'err-noanswer', setup: (r) => { r.host.loginDelayMs = 60000; }, hash: (r) => frag(r, { mode: 'view', approval: 1 }) },
   { name: 'err-unreachable', wait: 'err-unreachable', setup: (r) => { r.host.mode = 'offline'; }, hash: (r) => frag(r, { mode: 'view' }) },
   { name: 'err-identity', wait: 'err-identity', hash: (r) => frag(r, { mode: 'view', hostKey: b64u(new Uint8Array(32).fill(5)) }), act: async (_p, r) => { if (r.host.logins.length || r.host.ticketLogins.length) throw new Error('the ticket was sent to a host with the wrong key'); } },
-  { name: 'err-used', wait: 'err-used', hash: (r) => frag(r, { mode: 'view', ticketOpts: { register: false } }) },
+  { name: 'err-refused', wait: 'err-refused', hash: (r) => frag(r, { mode: 'view', ticketOpts: { register: false } }) },
+  { name: 'err-nopicture', wait: 'err-nopicture', pump: false, setup: (r) => { r.host.refreshAnswers = 0; }, hash: (r) => frag(r, { mode: 'view' }), settle: 600 },
   { name: 'err-used-reload', wait: 'view', end: 'err-used', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.reload(); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'err-used'); } },
   { name: 'err-expired', wait: 'err-expired', hash: (r) => frag(r, { mode: 'view', ticketOpts: { expires: now() - 600 } }) },
   { name: 'err-nolink', wait: 'err-nolink', hash: () => null },
@@ -230,6 +233,140 @@ if (MODE === 'shots') {
   await p.click('[data-m=control]');
   console.log('control mode: ctrl-alt-del buttons:', await p.locator('[data-act=ctrl-alt-del]').count(), '| clipboard button:', await p.locator('[data-act=clipboard]').count());
   await r.close();
+} else if (MODE === 'fixes') {
+  // The review's fixes, in real Chrome against the fake host: each check names what must hold; a failure exits 1.
+  const fails: string[] = []; const ok = (c: boolean, msg: string) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${msg}`); if (!c) fails.push(msg); };
+  const stateOf = (p: Page) => p.evaluate(() => document.getElementById('root')!.dataset.state);
+  const waitState = (p: Page, s: string, timeout = 8000) => p.waitForFunction((x) => document.getElementById('root')!.dataset.state === x, s, { timeout });
+  const open = async (r: Rig, hash: string, w = 1280) => { const ctx = await browser.newContext({ viewport: { width: w, height: 800 } }); ctx.setDefaultTimeout(6000); const p = await ctx.newPage(); await p.goto(`${r.base}#${hash}`); return { ctx, p }; };
+  const keyEvents = (r: Rig) => r.host.received.filter((m: any) => m.key_event).length;
+  const typeAndCount = async (p: Page, r: Rig) => { const before = keyEvents(r); await p.keyboard.type('a'); await p.waitForTimeout(150); return keyEvents(r) - before; };
+  const buttons = (r: Rig) => r.host.received.map((m: any) => m.mouse_event).filter((e: any) => e && (e.mask & 7) !== 0 && (e.mask & 7) !== 3).map((e: any) => ((e.mask & 7) === 1 ? 'down' : 'up'));
+
+  // C1: Cancel stops the session at every stage, including the login.
+  try {
+  for (const stage of ['id', 'request', 'key', 'login'] as const) {
+    const r = await rig({ pump: false }); const t = frag(r, { mode: 'control' }); const ticketText = new URLSearchParams(t).get('ticket')!;
+    if (stage === 'login') r.host.loginDelayMs = 2500; else r.host.holdMs[stage] = 2500;
+    const reached = new Promise<void>((res) => { r.host.onStage = (s) => { if (s === stage) res(); }; });
+    const { ctx, p } = await open(r, t); await reached; await p.click('#cancel'); await waitState(p, 'ended-you');
+    await p.waitForTimeout(3500);
+    ok(await stateOf(p) === 'ended-you', `C1 cancel at the ${stage} step: the page says ended and stays so`);
+    ok(r.host.live.size === 0 && r.host.sockets.size === 0, `C1 cancel at the ${stage} step: the host has no live session and no open socket`);
+    if (stage !== 'login') ok(r.host.logins.length === 0 && r.host.tickets.has(ticketText), `C1 cancel at the ${stage} step: the ticket was never sent`);
+    else ok(r.host.ticketLogins.length === 0, 'C1 cancel during the login: the screen never accepted the session');
+    await ctx.close(); await r.close();
+  }
+
+  } catch (e) { ok(false, `C1: Cance threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // C2 + I4: the keyboard follows a click on the picture and every toolbar button; buttons are never left held.
+  try {
+  {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control' })); await waitFrame(p);
+    await p.click('[data-act=got-it]');
+    await p.locator('#screen').click(); ok(await typeAndCount(p, r) >= 2, 'C2 click the picture, type: the keys reach the screen');
+    await p.click('[data-m=view]'); await p.click('[data-m=control]'); ok(await typeAndCount(p, r) >= 2, 'C2 after View then Control: typing works without clicking the picture');
+    await p.click('[data-act=ctrl-alt-del].hide-s, [data-act=ctrl-alt-del]'); ok(await typeAndCount(p, r) >= 2, 'C2 after Ctrl+Alt+Del: typing works');
+    await p.click('[data-act=fs]'); await p.waitForFunction(() => document.getElementById('root')!.hasAttribute('data-fs')); ok(await typeAndCount(p, r) >= 2, 'C2 after full screen: typing works');
+    await p.keyboard.press('Escape'); await p.evaluate(() => document.exitFullscreen()); await p.waitForTimeout(300);
+    await p.locator('#screen').click(); ok(await typeAndCount(p, r) >= 2, 'C2 after leaving full screen and clicking the picture: typing works');
+
+    const box = (await p.locator('#screen').boundingBox())!;
+    // I4: press on the picture, release over the toolbar (outside the picture)
+    r.host.received.length = 0; await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await p.mouse.down(); await p.mouse.move(box.x + box.width / 2, 20); await p.mouse.up(); await p.waitForTimeout(200);
+    ok(buttons(r).join() === 'down,up', `I4 release outside the picture still sends the button up (${buttons(r).join() || 'nothing'})`);
+    // blur while held
+    r.host.received.length = 0; await p.mouse.move(box.x + 50, box.y + 50); await p.mouse.down(); await p.evaluate(() => (document.getElementById('screen') as HTMLElement).blur()); await p.waitForTimeout(200);
+    ok(buttons(r).join() === 'down,up', `I4 blur while a button is held releases it (${buttons(r).join() || 'nothing'})`); await p.mouse.up();
+    // tab hidden while held
+    r.host.received.length = 0; await p.locator('#screen').click({ position: { x: 5, y: 5 }, delay: 0 }); r.host.received.length = 0;
+    await p.mouse.move(box.x + 60, box.y + 60); await p.mouse.down();
+    await p.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }); await p.waitForTimeout(200);
+    ok(buttons(r).join() === 'down,up', `I4 tab hidden while a button is held releases it (${buttons(r).join() || 'nothing'})`); await p.mouse.up();
+    await p.evaluate(() => { Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true }); });
+    // switching to View while held
+    r.host.received.length = 0; await p.mouse.move(box.x + 70, box.y + 70); await p.mouse.down(); await p.evaluate(() => (document.querySelector('[data-m=view]') as HTMLElement).click()); await p.waitForTimeout(200);
+    ok(buttons(r).join() === 'down,up', `I4 switching to View while a button is held releases it (${buttons(r).join() || 'nothing'})`); await p.mouse.up();
+    // ending while held
+    await p.click('[data-m=control]'); r.host.received.length = 0; await p.mouse.move(box.x + 80, box.y + 80); await p.mouse.down();
+    await p.evaluate(() => (document.getElementById('end') as HTMLElement).click()); await p.waitForTimeout(100);
+    await p.evaluate(() => (document.querySelector('[data-act=confirm-end]') as HTMLElement).click()); await p.waitForTimeout(300);
+    ok(buttons(r).join() === 'down,up', `I4 ending the session while a button is held releases it first (${buttons(r).join() || 'nothing'})`);
+    await ctx.close(); await r.close();
+  }
+
+  } catch (e) { ok(false, `C2 + I4: threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // I9: a new link in a tab that is already open is taken in, removed from the address, and starts afresh.
+  try {
+  {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view', ticketOpts: { register: false } }));
+    await waitState(p, 'err-refused');
+    const second = frag(r, { mode: 'view' }); const secondTicket = new URLSearchParams(second).get('ticket')!;
+    await p.evaluate((h) => { location.hash = h; }, second);
+    await waitState(p, 'view', 30000); await waitFrame(p).catch(() => {});
+    ok(await p.evaluate(() => location.hash === '' && !location.href.includes('ticket')), 'I9 the new link leaves the address at once');
+    ok(r.host.ticketLogins.includes(secondTicket), 'I9 the new link opened a session');
+    // and over a live session
+    const third = frag(r, { mode: 'view' }); const thirdTicket = new URLSearchParams(third).get('ticket')!;
+    const before = r.host.live.size;
+    await p.evaluate((h) => { location.hash = h; }, third);
+    await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'view', null, { timeout: 30000 });
+    await p.waitForTimeout(800);
+    ok(r.host.ticketLogins.includes(thirdTicket) && r.host.live.size === before, `I9 over a live session: the old session ends and one new one runs (live ${before} -> ${r.host.live.size})`);
+    ok(await p.evaluate(() => location.hash === ''), 'I9 over a live session: the address is clean');
+    await ctx.close(); await r.close();
+  }
+
+  } catch (e) { ok(false, `I9: threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // I5: the end time runs from the login, and no picture within 15 s is a clear failure.
+  try {
+  {
+    const r = await rig({ pump: false }); r.host.refreshAnswers = 0;
+    const { ctx, p } = await open(r, frag(r, { mode: 'view', ends: now() + 4, limit: 3600 }));
+    await waitState(p, 'ended-limit', 12000).catch(() => {});
+    ok(await stateOf(p) === 'ended-limit', `I5 the end time passes before any picture: the session ends (page is in ${await stateOf(p)})`);
+    ok(r.host.live.size === 0, 'I5 the host has no session left');
+    await ctx.close(); await r.close();
+    const r2 = await rig({ pump: false }); r2.host.refreshAnswers = 0;
+    const o2 = await open(r2, frag(r2, { mode: 'view' }));
+    await waitState(o2.p, 'err-nopicture', 25000).catch(() => {});
+    ok(await stateOf(o2.p) === 'err-nopicture', `I5 no picture within 15 s: a clear message (page is in ${await stateOf(o2.p)})`);
+    await o2.ctx.close(); await r2.close();
+  }
+
+  } catch (e) { ok(false, `I5: threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // I7: Source and licences works in every state.
+  try {
+  for (const [label, mk] of [['connecting', async () => { const r = await rig({ pump: false }); r.host.loginDelayMs = 60000; return { r, hash: frag(r, { mode: 'view' }), want: 'connecting' }; }],
+    ['an error', async () => { const r = await rig(); return { r, hash: 'ticket=abc&host=1&mode=view', want: 'err-badlink' }; }],
+    ['no link', async () => { const r = await rig(); return { r, hash: '', want: 'err-nolink' }; }],
+    ['settings that failed to load', async () => { const r = await rig({ configFails: true }); return { r, hash: frag(r, { mode: 'view' }), want: 'err-config' }; }],
+    ['ended', async () => { const r = await rig(); return { r, hash: frag(r, { mode: 'view' }), want: 'view' }; }]] as const) {
+    const { r, hash, want } = await mk(); const { ctx, p } = await open(r, hash); await waitState(p, want);
+    if (label === 'ended') { await waitFrame(p); await p.click('#end'); await p.click('[data-act=confirm-end]'); await waitState(p, 'ended-you'); }
+    await p.click('#open-lic'); await waitState(p, 'licences', 5000).catch(() => {});
+    const links = await p.locator('#card a').count();
+    ok(await stateOf(p) === 'licences' && links >= 2, `I7 the licences dialog opens over ${label} (${links} links)`);
+    await p.keyboard.press('Escape'); await ctx.close(); await r.close();
+  }
+  } catch (e) { ok(false, `I7: threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // I6: 10 s of silence is a stall, not an end; the picture comes back when the screen answers.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p); r.pump.stop = true;
+    await waitState(p, 'slow'); await p.waitForTimeout(10000);
+    ok(await stateOf(p) === 'slow', `I6 after 10 s of silence the page still waits (page is in ${await stateOf(p)})`);
+    r.host.pushTestDelay(1); await p.waitForTimeout(600);
+    ok(await stateOf(p) === 'view', `I6 when the screen answers again the page is back (page is in ${await stateOf(p)})`);
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `I6 threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  console.log(fails.length ? `${fails.length} FAILED` : 'all fixes hold');
+  await browser.close(); process.exit(fails.length ? 1 : 0);
 } else if (MODE === 'probe') {
   const r = await rig(); const ctx = await browser.newContext(); const p = await ctx.newPage();
   const reqs: string[] = []; p.on('request', (q) => reqs.push(q.url().replace(/ticket=[^&]*/, 'ticket=...')));

@@ -37,7 +37,7 @@ describe('fragment removal', () => {
 
 describe('parseFragment', () => {
   it('reads the minimal link', () => {
-    expect(parseFragment(`#${MINIMAL}`)).toEqual({ ok: true, link: { ticket: TICKET, host: '123456789', mode: 'view' } });
+    expect(parseFragment(`#${MINIMAL}`)).toEqual({ ok: true, link: { ticket: TICKET, host: '123456789', mode: 'view', hostKey: HOST_KEY } });
   });
   it('reads every field of the full link', () => {
     const r = parseFragment(FULL);
@@ -52,17 +52,29 @@ describe('parseFragment', () => {
     ['host with a slash', `ticket=${TICKET}&host=a/b&mode=view`, 'host'],
     ['mode shell', `ticket=${TICKET}&host=1&mode=shell`, 'mode'],
     ['no mode', `ticket=${TICKET}&host=1`, 'mode'],
-    ['relay not wss', `ticket=${TICKET}&host=1&mode=view&relay=https://x`, 'relay'],
+    ['relay not wss', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}&relay=https://x`, 'relay'],
+    ['relay ws:// off this machine', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}&relay=ws://relay.example.org/ws/relay`, 'relay'],
+    ['no host key', `ticket=${TICKET}&host=1&mode=view`, 'hostKey'],
+    ['empty host key', `ticket=${TICKET}&host=1&mode=view&hostKey=`, 'hostKey'],
     ['short host key', `ticket=${TICKET}&host=1&mode=view&hostKey=AAAA`, 'hostKey'],
     ['padded host key', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}=`, 'hostKey'],
     ['future version', `v=2&ticket=${TICKET}&host=1&mode=view`, 'v'],
-    ['bad session', `ticket=${TICKET}&host=1&mode=view&session=nope`, 'session'],
-    ['negative ends', `ticket=${TICKET}&host=1&mode=view&ends=-5`, 'ends'],
-    ['http back', `ticket=${TICKET}&host=1&mode=view&back=http://a.b/`, 'back'],
+    ['bad session', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}&session=nope`, 'session'],
+    ['negative ends', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}&ends=-5`, 'ends'],
+    ['http back', `ticket=${TICKET}&host=1&mode=view&hostKey=${HOST_KEY}&back=http://a.b/`, 'back'],
   ])('refuses %s', (_n, frag, field) => { expect(parseFragment(frag)).toEqual({ ok: false, why: 'malformed', field }); });
   it('ignores unknown fields and trims long names', () => {
     const r = parseFragment(`${MINIMAL}&future=1&name=${'x'.repeat(500)}`);
-    expect(r.ok && r.link.name!.length).toBe(120); expect(r.ok && 'future' in r.link).toBe(false);
+    expect(r.ok && r.link.name!.length).toBe(80); expect(r.ok && 'future' in r.link).toBe(false);
+  });
+  it('a relay on this machine may use ws://', () => {
+    expect(parseFragment(`${MINIMAL}&relay=${encodeURIComponent('ws://127.0.0.1:21118/ws/relay')}`).ok).toBe(true);
+    expect(parseFragment(`${MINIMAL}&relay=${encodeURIComponent('ws://localhost/ws/relay')}`).ok).toBe(true);
+  });
+  it('name and org lose control, format and bidirectional characters, and fold whitespace', () => {
+    const evil = 'Lobby\u202e txt.exe\u0000\u200b\n\t  two\u2066x';
+    const r = parseFragment(`${MINIMAL}&name=${encodeURIComponent(evil)}&org=${encodeURIComponent('\u202eAcme\u2069')}`);
+    expect(r.ok && r.link.name).toBe('Lobby txt.exe two x'); expect(r.ok && r.link.org).toBe('Acme');
   });
   it('the doc lists the same vectors', () => {
     const doc = readFileSync(new URL('../../docs/hosted-page-contract.md', import.meta.url), 'utf8');

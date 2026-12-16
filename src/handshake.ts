@@ -33,7 +33,7 @@ export interface HandshakeInput {
 export interface HandshakeResult { stream: WsStream; peerInfo: hbb.IPeerInfo; codecs: CodecSupport }
 
 const VERSION = '1.5.5';
-export const CLIENT_NAME = 'mestra-remote-viewer';
+export const CLIENT_NAME = 'remote-viewer';
 
 export function mapLoginError(text: string, kind: 'password' | 'ticket' = 'password'): ViewerError {
   // The screen gives one answer for every ticket failure (expired, used, wrong screen, bad signature): it never says which.
@@ -79,13 +79,23 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
   if (serverPk.length !== 32) throw new ViewerError('IDENTITY_INVALID', 'serverKey must be a 32-byte ed25519 key (base64)');
   const ctor = inp.WebSocketImpl;
   const opened: WsStream[] = [];
-  const open = async (url: string) => { const s = await WsStream.open(url, T, inp.signal, ctor); opened.push(s); return s; };
+  const cancelled = () => new ViewerError('CANCELLED', 'cancelled');
+  // Abort closes every socket at once, whatever the handshake is waiting for, and a stream that opens after it is closed too.
+  const onAbort = () => { for (const s of opened) s.close(); };
+  inp.signal?.addEventListener('abort', onAbort, { once: true });
+  const open = async (url: string) => {
+    const s = await WsStream.open(url, T, inp.signal, ctor); opened.push(s);
+    if (inp.signal?.aborted) s.close();
+    return s;
+  };
+  const checkAbort = () => { if (inp.signal?.aborted) throw cancelled(); };
   // The slow parts run at once: both sockets and the codec probe. hbbr waits up to 30 s for its first
   // message, so the relay socket can be open and idle before hbbs has an answer.
   const idP = open(inp.idUrl); const relayP = open(inp.relayUrl);
   idP.catch(() => {}); relayP.catch(() => {});
   try {
     const [id, codecs] = await Promise.all([idP, inp.codecs]); // NO_DECODER: nothing was sent to anyone
+    checkAbort();
     inp.mark('ws_open');
     id.send(encodeRendezvous({ punch_hole_request: { id: inp.hostId, nat_type: hbb.NatType.SYMMETRIC, licence_key: inp.serverKey, conn_type: hbb.ConnType.DEFAULT_CONN, version: VERSION, force_relay: true } }));
     let rr: hbb.IRelayResponse | undefined;
@@ -101,6 +111,7 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
     }
     if (rr.refuse_reason) throw new ViewerError('REFUSED', `relay refused: ${rr.refuse_reason}`);
     if (!rr.pk?.length) throw new ViewerError('IDENTITY_INVALID', 'the relay did not provide a signed host key');
+    checkAbort();
     const hostSign = openSignedIdPk(rr.pk, serverPk, inp.hostId, 'host key');
     if (inp.hostKey !== undefined && !sameKey(hostSign.pk, inp.hostKey)) throw new ViewerError('HOST_MISMATCH', 'the screen that answered is not the one this link was made for');
     inp.mark('signed_key');
@@ -111,27 +122,35 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
     const first = decodeMessage(await relay.next(T));
     if (!first.signed_id?.id?.length) throw new ViewerError('IDENTITY_INVALID', 'the host did not send a signed identity');
     const host = openSignedIdPk(first.signed_id.id, hostSign.pk, inp.hostId, 'host identity');
+    if (host.kxVersion < 1) throw new ViewerError('PROTOCOL', 'the screen offered the old key exchange, which this viewer refuses');
     const { asymmetric, symmetric, key } = createSealedSymmetricKey(host.pk);
     const picked = kxVersionFor(host.kxVersion);
     relay.send(encodeMessage({ public_key: { asymmetric_value: asymmetric, symmetric_value: symmetric, kx_version: picked } }));
     relay.setKey(key, true, { initiatorPk: asymmetric, responderPk: host.pk, advertised: host.kxVersion, picked });
     inp.mark('relay_paired');
 
+    checkAbort();
     let hash: hbb.IHash | undefined;
     while (!hash) { const m = decodeMessage(await relay.next(T)); if (m.hash) hash = m.hash; else if (m.test_delay) relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); }
+    checkAbort(); // nothing secret leaves after a cancel
     relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, credentialKind: inp.credentialKind, clipboard: inp.clipboard, fileTransfer: inp.fileTransfer, mode: inp.mode, fps: inp.fps, quality: inp.quality, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
+    // One deadline for the whole login: the host's probes do not restart it.
+    const loginBy = Date.now() + T * 2;
     for (;;) {
-      const m = decodeMessage(await relay.next(T * 2));
+      const m = decodeMessage(await relay.next(Math.max(50, loginBy - Date.now())));
       if (m.test_delay) { relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); continue; }
       if (m.misc?.close_reason) throw mapLoginError(m.misc.close_reason, inp.credentialKind);
       const lr = m.login_response;
       if (lr?.error) throw mapLoginError(lr.error, inp.credentialKind);
       const pi = lr?.peer_info ?? m.peer_info;
-      if (pi) { inp.mark('login'); return { stream: relay, peerInfo: pi, codecs }; }
+      if (pi) { checkAbort(); inp.mark('login'); return { stream: relay, peerInfo: pi, codecs }; }
     }
   } catch (e) {
     for (const s of opened) s.close();
+    if (inp.signal?.aborted) throw cancelled();
     if (e instanceof ViewerError) throw e;
     throw new ViewerError('PROTOCOL', 'handshake failed');
+  } finally {
+    inp.signal?.removeEventListener('abort', onAbort);
   }
 }

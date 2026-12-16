@@ -9,8 +9,8 @@ import { ViewerError } from '../src/errors.js';
 const t = (picked: number) => ({ initiatorPk: new Uint8Array(32).fill(1), responderPk: new Uint8Array(32).fill(2), advertised: 1, picked });
 
 describe('stream cipher', () => {
-  it('initiator and responder interoperate in both directions, kx v1 and v0', () => {
-    for (const picked of [0, 1]) {
+  it('initiator and responder interoperate in both directions, kx v1', () => {
+    for (const picked of [1]) {
       const key = nacl.randomBytes(32);
       const a = StreamCipher.fromNegotiated(key, true, t(picked)), b = StreamCipher.fromNegotiated(key, false, t(picked));
       for (let i = 0; i < 3; i++) {
@@ -20,7 +20,7 @@ describe('stream cipher', () => {
       }
     }
   });
-  it('v1 uses a different key per direction; v0 shares one', () => {
+  it('v1 uses a different key per direction', () => {
     const key = nacl.randomBytes(32);
     const s = deriveSplitKeys(key, t(1));
     expect(s.initiatorToResponder).not.toEqual(s.responderToInitiator);
@@ -35,9 +35,13 @@ describe('stream cipher', () => {
     const bad = c1.slice(); bad[bad.length - 1] ^= 1;
     expect(() => b2.open(bad)).toThrow(ViewerError);
   });
-  it('passes a one-byte keepalive through unsealed', () => {
+  it('refuses a frame too short to be sealed (the stream drops keepalives before they get here)', () => {
     const c = StreamCipher.fromNegotiated(nacl.randomBytes(32), true, t(1));
-    expect(c.open(new Uint8Array([0]))).toEqual(new Uint8Array([0]));
+    expect(() => c.open(new Uint8Array([0]))).toThrow(ViewerError);
+    expect(() => c.open(new Uint8Array())).toThrow(ViewerError);
+  });
+  it('refuses the old key exchange (version 0)', () => {
+    expect(() => StreamCipher.fromNegotiated(nacl.randomBytes(32), true, t(0))).toThrow(/old key exchange/);
   });
   it('rejects an unknown kx version', () => {
     expect(() => StreamCipher.fromNegotiated(nacl.randomBytes(32), true, t(7))).toThrow(/kx_version/);

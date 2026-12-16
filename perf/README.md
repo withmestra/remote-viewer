@@ -12,7 +12,6 @@ RD_HOST=<host id> RD_PASS=<password or ticket> RD_KEY=<hbbs public key, base64> 
 RD_ID=ws://127.0.0.1:8099/ws/id RD_RELAY=ws://127.0.0.1:8099/ws/relay \
   node perf/run.mjs                      # results: perf/out/results.json
 node perf/report.mjs perf/out/results.json   # prints the markdown tables
-node perf/idle.mjs 60                    # idle host cost over ssh (read-only), see below
 ```
 
 To measure another path, change only `RD_ID` and `RD_RELAY` (Sydney relay, tunnel, 4G hotspot). Impairment profiles
@@ -36,7 +35,6 @@ Knobs: `PERF_N` (20, first-frame and input runs per profile), `PERF_FPS_N` (20, 
    its p50 is subtracted for the "adjusted" figure; the loop's own tick (about 1-16 ms) is not removable and is stated.
 4. **Impairment**: `perf/impair.mjs`, a TCP proxy between viewer and relay: fixed one-way delay, bandwidth cap per direction,
    and loss-like stalls (a freeze of the pipe, then a burst; no retransmit modelling).
-5. **Idle host cost** (`perf/idle.mjs`): `typeperf`, `tasklist`, `wmic` over ssh with no session open; nothing else is run on the PC.
 
 Picture latency (screen change to seen in the browser) needs a host-side visible change at a known time; the harness does not
 cause one (mouse moves only), so it is not measured directly.

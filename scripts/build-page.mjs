@@ -1,39 +1,113 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The hosted viewer page as static files in dist-page/: index.html, viewer.js (engine included), viewer.css, theme.css, config.json.
-//   node scripts/build-page.mjs [--config path/to/config.json] [--theme path/to/theme.css]
-// Serve dist-page/ as is, with the headers in page/headers.md (the CSP is part of the page's security, not decoration).
+// The hosted viewer page as static files in dist-page/: index.html, viewer.js (engine included), viewer.css, theme.css, config.json,
+// and source/ (the exact source and licences of what is served).
+//   node scripts/build-page.mjs [--config path/to/config.json] [--theme path/to/theme.css] [--host-repo dir [--host-version x.y.z]] [--dev]
+// Serve dist-page/ as is, with the headers in page/headers.mjs (the CSP is part of the page's security, not decoration).
+// A real build needs a clean git tree: what is served must be exactly what the source archive holds. `--dev` is for a working copy:
+// no source archive, version marked -dev.
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { join, extname } from 'node:path';
+import { join, extname, dirname, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { PRIVATE_PATTERNS, denyNames, grepArgs } from './private-scan.mjs';
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
+const flag = (k) => process.argv.includes(k);
+const die = (msg) => { console.error(`build-page: ${msg}`); process.exit(1); };
 const out = arg('--out') ?? 'dist-page';
-const git = (...a) => { try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
-const hash = git('rev-parse', '--short', 'HEAD'), dirty = git('status', '--porcelain', '--untracked-files=no') !== '';
-const version = JSON.parse(readFileSync('package.json', 'utf8')).version + (hash ? `+${hash}${dirty ? '-dirty' : ''}` : '');
+const dev = flag('--dev');
+const denyFile = arg('--deny-names') ?? process.env.PRIVATE_DENY_NAMES;
+if (!dev && !denyFile) console.warn('warning: no --deny-names list (or PRIVATE_DENY_NAMES): internal machine and user names are not checked, only addresses, ssh details and key files');
+const PATTERNS = [...PRIVATE_PATTERNS, ...denyNames(denyFile)];
+const gitIn = (dir, ...a) => { try { return execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 }).trim(); } catch { return null; } };
+const state = (dir) => ({ commit: gitIn(dir, 'rev-parse', 'HEAD'), short: gitIn(dir, 'rev-parse', '--short', 'HEAD'), dirty: (gitIn(dir, 'status', '--porcelain') ?? 'x') !== '' });
+const me = state('.');
+if (!dev && (!me.commit || me.dirty)) die(me.commit ? 'the working tree has uncommitted or untracked changes: commit them, so the source archive is exactly what is served (or pass --dev for a working copy)' : 'not a git checkout (pass --dev for a working copy)');
+const version = JSON.parse(readFileSync('package.json', 'utf8')).version + (me.short ? `+${me.short}${me.dirty || dev ? '-dev' : ''}` : '+dev');
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
-await build({
-  entryPoints: ['page/src/main.ts'], outfile: join(out, 'viewer.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none',
+const built = await build({
+  entryPoints: ['page/src/main.ts'], outfile: join(out, 'viewer.js'), bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, legalComments: 'none', metafile: true,
   banner: { js: '/* viewer page, AGPL-3.0-only. Source and notices: see the Source and licences link on the page. */' },
   alias: { '@protobufjs/inquire': './scripts/inquire-stub.js' }, define: { __VIEWER_VERSION__: JSON.stringify(version) },
 });
 const js = readFileSync(join(out, 'viewer.js'), 'utf8');
 const bad = [/\brequire\(/, /node:/, /new Function\(/, /\beval\(/, /\bFunction\(/].filter((r) => r.test(js));
-if (bad.length) { console.error('bundle contains forbidden constructs:', bad.map(String).join(' ')); process.exit(1); }
-if (/https?:\/\/(?!www\.w3\.org|lucide\.dev|github\.com\/dcodeIO|protobufjs)/.test(js.replace(/\/\*[\s\S]*?\*\//g, ''))) { /* informational only: no request is made to a literal URL */ }
+if (bad.length) die(`bundle contains forbidden constructs: ${bad.map(String).join(' ')}`);
 for (const f of ['index.html', 'viewer.css']) copyFileSync(`page/${f}`, join(out, f));
 copyFileSync(arg('--theme') ?? 'page/theme.css', join(out, 'theme.css'));
 // Theme assets only (fonts, logos, their licence texts): never the scripts or notes that sit beside them.
 const extra = arg('--theme-files'); if (extra) for (const f of readdirSync(extra)) if (f !== 'theme.css' && ['.woff2', '.woff', '.svg', '.png', '.txt'].includes(extname(f))) copyFileSync(join(extra, f), join(out, f));
-// The exact source of what is served, from this page's own origin: AGPL needs it reachable. `--host-repo` adds the host's.
-if (hash) {
-  mkdirSync(join(out, 'source'), { recursive: true });
-  const archive = (repo, name) => writeFileSync(join(out, 'source', name), execFileSync('sh', ['-c', `git -C "$1" archive --format=tar HEAD | gzip -9n`, 'sh', repo], { maxBuffer: 1 << 30 }));
-  archive('.', 'viewer.tar.gz'); copyFileSync('LICENSE', join(out, 'source', 'LICENSE')); copyFileSync('NOTICE', join(out, 'source', 'NOTICE'));
-  const host = arg('--host-repo'); if (host) archive(host, 'host.tar.gz');
-  if (dirty) console.warn('warning: the working tree has uncommitted changes; source/viewer.tar.gz is the last commit');
-} else console.warn('warning: not a git checkout, no source archive written');
-copyFileSync(arg('--config') ?? 'page/config.example.json', join(out, 'config.json'));
-console.log(`${out}/viewer.js ${js.length} bytes, ${gzipSync(js).length} gzipped; total gz ${['viewer.js', 'viewer.css', 'theme.css', 'index.html', 'config.json'].reduce((n, f) => n + gzipSync(readFileSync(join(out, f))).length, 0)}`);
+
+// What the published source holds: only what the licence needs to rebuild this page. Everything is exported from the committed tree
+// (git archive: no history, no .git), never from a working copy.
+const SOURCE_PATHS = ['LICENSE', 'NOTICE', 'README.md', 'package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', '.node-version', 'src', 'page', 'scripts', 'proto', 'docs', 'test', 'e2e'];
+/** Fails the build when `repo` (a committed tree) holds anything private. Binary files are skipped. */
+function scanPrivate(repo, paths, label) {
+  const hits = [];
+  for (const [what, re] of PATTERNS) {
+    let r = '';
+    try { r = execFileSync('git', ['-C', repo, 'grep', ...grepArgs(re), 'HEAD', '--', ...paths], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { if (e.status !== 1) die(`private scan of ${label} could not run (${e.message})`); }
+    for (const line of r.split('\n').filter(Boolean)) hits.push(`${what}: ${line.slice(0, 140)}`);
+  }
+  if (hits.length) die(`${label} would publish private details:\n  ${hits.slice(0, 20).join('\n  ')}${hits.length > 20 ? `\n  ... ${hits.length - 20} more` : ''}`);
+}
+const archive = (repo, paths, file) => {
+  const args = ['-C', repo, 'archive', '--format=tar', 'HEAD', ...(paths.length ? ['--', ...paths] : [])];
+  writeFileSync(file, execFileSync('sh', ['-c', 'git "$@" | gzip -9n', 'sh', ...args], { maxBuffer: 1 << 30 }));
+};
+
+// Licences of everything bundled into viewer.js: esbuild drops the notices from the code, so they are written out whole here.
+const pkgRoots = new Map();
+for (const f of Object.keys(built.metafile.inputs)) {
+  const segs = `/${f}`.split('/node_modules/'); if (segs.length < 2) continue;
+  const rel = segs.at(-1);
+  const parts = rel.split('/'); const name = parts[0].startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0];
+  pkgRoots.set(name, join('node_modules', name));
+}
+const licenceFile = (dir) => readdirSync(dir).find((f) => /^(licen[cs]e|copying|unlicen[cs]e)(\.(md|txt))?$/i.test(f));
+let third = `Third-party software in this page's viewer.js, with each package's own licence text.\n\n`;
+for (const [name, dir] of [...pkgRoots].sort()) {
+  const pj = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')); const lf = licenceFile(dir);
+  if (!lf) die(`bundled package ${name} has no licence file; add its text to scripts/build-page.mjs or drop the package`);
+  third += `${'='.repeat(78)}\n${name} ${pj.version} (${typeof pj.license === 'string' ? pj.license : JSON.stringify(pj.license)})\n${pj.repository?.url ? `${pj.repository.url}\n` : ''}${'='.repeat(78)}\n${readFileSync(join(dir, lf), 'utf8').trim()}\n\n`;
+}
+third += `${'='.repeat(78)}\nIcons\n${'='.repeat(78)}\n${readFileSync('page/LICENSE-lucide.txt', 'utf8').trim()}\n`;
+
+mkdirSync(join(out, 'source'), { recursive: true });
+let config = JSON.parse(readFileSync(arg('--config') ?? 'page/config.example.json', 'utf8'));
+writeFileSync(join(out, 'source', 'LICENSES.txt'), `${readFileSync('NOTICE', 'utf8').trim()}\n\n${third}`);
+copyFileSync('LICENSE', join(out, 'source', 'LICENSE'));
+if (!dev) {
+  scanPrivate('.', SOURCE_PATHS, 'the viewer source archive');
+  archive('.', SOURCE_PATHS, join(out, 'source', 'viewer.tar.gz'));
+}
+// The host: its source is published per version. A screen runs its own build, so the page links the source for the version the screen
+// reports, and says plainly when that version's source is not published here. The host repo must be clean and its exact commit is shown.
+const hostRepo = arg('--host-repo');
+if (hostRepo) {
+  const h = state(hostRepo);
+  if (!h.commit) die(`${hostRepo} is not a git checkout`);
+  if (h.dirty) die(`the host repo ${hostRepo} has uncommitted or untracked changes: the host source offered would not be what runs`);
+  let hostVersion = arg('--host-version');
+  if (!hostVersion) { try { hostVersion = /VERSION: &str = "([^"]+)"/.exec(readFileSync(join(hostRepo, 'rustdesk/src/version.rs'), 'utf8'))?.[1]; } catch { /* below */ } }
+  if (!hostVersion) die('--host-version is needed: the version the host reports to the viewer');
+  if (!dev) scanPrivate(hostRepo, [], 'the host source archive');
+  mkdirSync(join(out, 'source', 'host'), { recursive: true });
+  const base = `${hostVersion}-${h.short}`;
+  if (!dev) archive(hostRepo, [], join(out, 'source', 'host', `${base}.tar.gz`));
+  for (const [src, dst] of [['LICENSE', 'LICENSE.txt'], ['NOTICE', 'NOTICE.txt'], ['mestra-host/NOTICE', 'NOTICE-mestra-host.txt']]) {
+    if (existsSync(join(hostRepo, src))) copyFileSync(join(hostRepo, src), join(out, 'source', 'host', `${base}-${dst}`));
+  }
+  if (!existsSync(join(out, 'source', 'host', `${base}-LICENSE.txt`))) die('the host repo has no LICENSE file');
+  config.links = { ...config.links, hostBuilds: [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-NOTICE.txt` }] };
+  config.links.hostSource = config.links.hostSource ?? 'source/host/'; config.links.hostLicences = config.links.hostLicences ?? 'source/host/';
+}
+config.links = { viewerSource: 'source/viewer.tar.gz', viewerLicences: 'source/LICENSES.txt', hostSource: 'source/', hostLicences: 'source/', ...config.links };
+writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+// The served files themselves carry nothing private either.
+for (const f of readdirSync(out)) if (['.json', '.html', '.css', '.js', '.svg', '.txt'].includes(extname(f))) {
+  const t = readFileSync(join(out, f), 'utf8');
+  for (const [what, re] of PATTERNS) if (new RegExp(re, 'm').test(t)) die(`${f} holds private details (${what})`);
+}
+console.log(`${out}/viewer.js ${js.length} bytes, ${gzipSync(js).length} gzipped; total gz ${['viewer.js', 'viewer.css', 'theme.css', 'index.html', 'config.json'].reduce((n, f) => n + gzipSync(readFileSync(join(out, f))).length, 0)}${dev ? ' (dev build: no source archive)' : `; source ${me.short}`}`);

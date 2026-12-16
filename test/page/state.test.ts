@@ -62,7 +62,7 @@ describe('page states', () => {
     const v = view({ ...initial(), phase: 'ended', ending, idleSeconds: 600, limitSeconds: 3600, summary: 'View · 1 s' }, W);
     expect(v.card).toMatchObject({ kind: 'ended', title, role: 'status' }); expect(v.bar).toBe('none'); expect(v.state).toBe(`ended-${ending}`);
   });
-  const failures: Failure[] = ['declined', 'noanswer', 'unreachable', 'identity', 'used', 'expired', 'nolink', 'badlink', 'relay', 'browser', 'lost', 'config', 'generic'];
+  const failures: Failure[] = ['declined', 'noanswer', 'unreachable', 'identity', 'used', 'refused', 'nopicture', 'expired', 'nolink', 'badlink', 'relay', 'browser', 'lost', 'config', 'generic'];
   it.each(failures)('failure %s is one alert card with a way out', (f) => {
     const v = view({ ...initial(), phase: 'failed', failure: f }, W);
     expect(v.card).toMatchObject({ kind: 'error', role: 'alert' }); expect(v.card!.title).not.toBe(''); expect(v.card!.actions).toContain('back');
@@ -81,5 +81,32 @@ describe('page states', () => {
     for (const e of ['you', 'screen', 'idle', 'limit'] as const) { const c = view({ ...initial(), phase: 'ended', ending: e }, W).card!; all.push(c.title, c.text ?? ''); }
     const t = view(live({ hint: true }), W).toast!; all.push(t.strong, t.text);
     expect(all.join(' ')).not.toMatch(/end[- ]to[- ]end|claude|gpt|gemini|rustdesk|anthropic|openai/i);
+  });
+});
+
+describe('source and licences in every state', () => {
+  const states: Model[] = [
+    { ...initial() },
+    { ...initial(), phase: 'failed', failure: 'badlink' },
+    { ...initial(), phase: 'failed', failure: 'config' },
+    { ...initial(), phase: 'ended', ending: 'you' },
+    { ...initial(), phase: 'connecting', approval: 30, approvalTotal: 60 },
+  ];
+  it('the dialog draws over each of them', () => {
+    for (const st of states) expect(view({ ...st, licences: true }, W).card, st.phase).toMatchObject({ id: 'licences', role: 'dialog', actions: ['close'] });
+  });
+  it('closing it returns to the state underneath', () => {
+    for (const st of states) expect(view({ ...st, licences: false }, W).card?.id).not.toBe('licences');
+  });
+});
+
+describe('refusal wording', () => {
+  it("a refused session does not claim someone pressed Don't allow", () => {
+    const t = (f: Failure) => { const c = view({ ...initial(), phase: 'failed', failure: f }, W).card!; return `${c.title} ${c.text}`; };
+    expect(t('refused')).toMatch(/refused the session/); expect(t('declined')).not.toMatch(/Don't allow/);
+    expect(t('refused')).not.toMatch(/^This link has been used/);
+  });
+  it('shows the reason the screen gave when it closed the session', () => {
+    expect(view({ ...initial(), phase: 'ended', ending: 'screen', reason: 'Closed by operator' }, W).card?.text).toContain('Closed by operator');
   });
 });
