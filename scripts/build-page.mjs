@@ -94,9 +94,9 @@ if (hostRepo) {
   let hostVersion = arg('--host-version');
   if (!hostVersion) { try { hostVersion = /VERSION: &str = "([^"]+)"/.exec(readFileSync(join(hostRepo, 'rustdesk/src/version.rs'), 'utf8'))?.[1]; } catch { /* below */ } }
   if (!hostVersion) die('--host-version is needed: the version the host reports to the viewer');
-  // The host source is the upstream project plus ours: upstream's tests and translations are full of example LAN addresses, so addresses are
+  // The host source is the upstream project plus ours: upstream's tests and translations are full of example LAN addresses, so addresses and user@address are
   // checked only through the private list (the operator's own ranges); everything else is scanned as for the viewer.
-  if (!dev) scanPrivate(hostRepo, [], 'the host source archive', ['private IPv4 address']);
+  if (!dev) scanPrivate(hostRepo, [], 'the host source archive', ['private IPv4 address', 'ssh command or user@host']);
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;
   if (!dev) archive(hostRepo, [], join(out, 'source', 'host', `${base}.tar.gz`));
