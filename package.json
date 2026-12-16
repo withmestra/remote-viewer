@@ -1,0 +1,32 @@
+{
+  "name": "remote-viewer",
+  "version": "0.1.0",
+  "description": "Browser viewer for RustDesk's open protocol over WSS (WebCodecs on a canvas)",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "private": true,
+  "main": "dist/remote-viewer.js",
+  "scripts": {
+    "proto": "node scripts/gen-proto.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "demo": "node demo/serve.mjs",
+    "integration": "node tools/run-integration.mjs"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.5.0",
+    "protobufjs": "^7.6.6",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
+    "protobufjs-cli": "^1.3.3",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.2"
+  }
+}

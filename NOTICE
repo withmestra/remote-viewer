@@ -1,0 +1,19 @@
+remote-viewer: browser viewer for RustDesk's open protocol. AGPL-3.0-only (see LICENSE).
+
+Provenance. This package ports the approach (not a verbatim copy) of:
+  suijiafeng/rustdesk-web-client, AGPL-3.0-only, commit 09a8ee10d919ad5f6bd4d6b68ef8d6c137286288
+    src/crypto.ts     <- shared/streamCipher.ts   (kx v1 split keys, secretbox stream, sealed key)
+    src/stream.ts     <- src/lib/directWss/stream.ts (WebSocket message stream, bounds)
+    src/handshake.ts  <- src/lib/directWss/relay.ts  (connect flow, login) plus a force-relay
+                         PunchHoleRequest first: stock hbbs only returns the host's signed key on that path
+    src/framing.ts    <- shared/framing.ts (size limits)
+    src/decoder.ts    <- src/lib/decoder.ts (WebCodecs configure/drop-to-keyframe approach)
+    src/input.ts      <- shared/control.ts (mouse mask, control keys)
+
+Protocol definitions, copied unchanged into proto/ (AGPL-3.0, RustDesk):
+  proto/message.proto     <- rustdesk/rustdesk libs/hbb_common (as vendored in rustdesk 1.5.5, commit 115f0e8cb0d0c595b3fe01877c38eae42922ce7b) libs/base/protos/message.proto
+  proto/rendezvous.proto  <- rustdesk/hbb_common protos/rendezvous.proto (commit 4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae)
+src/proto.js and src/proto.d.ts are generated from them by scripts/gen-proto.mjs.
+
+Third-party packages: tweetnacl (public domain), @noble/hashes (MIT), protobufjs (BSD-3-Clause).
+"RustDesk" is a trademark of its owners; this project is independent and not affiliated.
