@@ -264,7 +264,8 @@ export async function connect(o: ConnectOptions): Promise<Session> {
         refreshCaps();
       }
       else if (m.peer_info?.displays?.length) {
-        peerInfo = m.peer_info; const dd = m.peer_info.displays[m.peer_info.current_display ?? 0];
+        // Only the displays change: the version, commit, name and platform the login gave stay (a later message about the displays carries none of them).
+        peerInfo = { ...peerInfo, displays: m.peer_info.displays, current_display: m.peer_info.current_display }; const dd = m.peer_info.displays[m.peer_info.current_display ?? 0];
         origin = { x: dd?.x ?? 0, y: dd?.y ?? 0 };
       }
       else if (m.clipboard || m.multi_clipboards) {

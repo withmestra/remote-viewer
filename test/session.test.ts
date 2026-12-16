@@ -33,6 +33,14 @@ describe('connect against the fake host', () => {
     expect(s.remoteSize()).toEqual({ width: 64, height: 48 });
     expect(o.states).toEqual(['connecting', 'connected']);
   });
+  it('a later message about the displays (no version in it) keeps what the login said', async () => {
+    host.hostVersion = '1.5.5'; host.hostCommit = 'abcdef0123456789abcdef0123456789abcdef01';
+    const s = await go(opts()); await waitFor(() => s.stats().frames > 0);
+    for (const send of host.live) send({ peer_info: { displays: [{ x: 10, y: 20, width: 800, height: 600 }], current_display: 0 } });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(s.peerInfo.version).toBe('1.5.5'); expect(s.peerInfo.hostname).toBe('fake'); expect(JSON.parse(s.peerInfo.platform_additions as string).mestra_commit).toBe('abcdef0123456789abcdef0123456789abcdef01');
+    expect(s.peerInfo.displays?.[0]).toMatchObject({ x: 10, y: 20, width: 800, height: 600 });
+  });
   it('names the codec the host actually sends, not the one asked for first', async () => {
     const s = await go(opts()); await waitFor(() => s.stats().frames === 1);
     expect(s.stats().codecString).toMatch(/^avc1/);
