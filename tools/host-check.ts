@@ -111,12 +111,24 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
 }
 const start = (page: Page, mode: 'view' | 'control') => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode, ...(codecs ? { codecs } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
+async function appLink(file: string): Promise<(r: unknown, base: string, mode: string) => string | null> {
+  const { build } = await import('esbuild');
+  const r = await build({ entryPoints: [file], bundle: true, write: false, format: 'esm', platform: 'neutral', plugins: [{ name: 'no-api', setup(b) {
+    b.onResolve({ filter: /\/api$/ }, () => ({ path: 'api', namespace: 'stub' })); b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const api = () => { throw new Error("not here"); };' })); } }] });
+  return (await import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0]!.text).toString('base64')}`)).viewerLink;
+}
+
 const commands: Record<string, () => Promise<unknown>> = {
   /** The hosted page on a view-only ticket: a screenshot early (the notice is still a full banner) and one after it has folded. */
   shot: () => withPage(async (open) => {
     const { page, close } = await open();
-    const link = new URLSearchParams({ v: '1', ticket: mint(), host: base.hostId, mode: 'view', hostKey: base.hostKey, name: 'Test screen' });
-    await page.goto(`${new URL(page.url()).origin}/#${link}`);
+    // RH_LINK_FROM=<remoteApi.ts>: the app's own viewerLink makes the link, as it will for real. RH_PAGE=<https url>: the page as served, not the one built here.
+    const at = process.env.RH_PAGE ?? `${new URL(page.url()).origin}/`, ticket = mint();
+    const started = { session: { id: randomUUID() }, ticket, hostId: base.hostId, hostKey: base.hostKey, relayUrl: base.relayUrl, viewer: { name: 'Test screen', org: 'Test', ends: Math.floor(Date.now() / 1000) + 900, limit: 900, idle: 600, approval: 0 } };
+    const link: string | null = process.env.RH_LINK_FROM ? (await appLink(process.env.RH_LINK_FROM))(started, at, 'view')
+      : `${at}#${new URLSearchParams({ v: '1', ticket, host: base.hostId, mode: 'view', hostKey: base.hostKey, name: 'Test screen' })}`;
+    if (!link || !link.includes(`hostKey=${base.hostKey}`)) throw new Error('the link does not name the host key');
+    await page.goto(link);
     const t = Date.now(); await page.waitForFunction(() => !document.getElementById('pic')!.hidden || !document.getElementById('over')!.hidden && /\S/.test(document.getElementById('card')!.querySelector('h2')?.textContent ?? ''), null, { timeout: 40000 });
     await sleep(4000); await page.screenshot({ path: `${out}/viewer-banner.png` });
     await sleep(11000); await page.screenshot({ path: `${out}/viewer-folded.png` });
@@ -170,6 +182,11 @@ const commands: Record<string, () => Promise<unknown>> = {
   },
   /** One login attempt with a good ticket. */
   try: () => attempt('good ticket', mint()),
+  /** What the host says it is: its version and the commit it was built from. */
+  build: async () => {
+    const r = await raw(mint()); r.stream.close(); let commit; try { commit = JSON.parse(r.peerInfo.platform_additions || '{}').mestra_commit; } catch { /* said below */ }
+    return { version: r.peerInfo.version, commit: commit ?? 'not reported' };
+  },
   first: () => withPage(async (open) => {
     const rows: any[] = [], errors: string[] = [];
     for (let i = 0; i < N; i++) {
