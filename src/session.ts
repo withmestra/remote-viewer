@@ -220,7 +220,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     const makePipeline = (cs: CodecSupport): VideoPipeline => new VideoPipeline(deps, cs, {
       requestRefresh: () => { try { stream?.send(encodeMessage({ misc: { refresh_video: true } })); } catch { /* closing */ } },
       onFrame: (f) => {
-        stats.frames++; stats.bytes += f.bytes; stats.droppedFrames = f.dropped; stats.codec = f.codec; stats.width = f.width; stats.height = f.height;
+        stats.frames++; stats.bytes += f.bytes; stats.droppedFrames = f.dropped; stats.codec = f.codec; stats.codecString = cs.supported.find((c) => c.codec === f.codec)?.codecString; stats.width = f.width; stats.height = f.height;
         remote = { width: f.width, height: f.height };
         stats.timestamps.t_first_frame ??= performance.now();
         emit(f);
