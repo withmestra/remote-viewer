@@ -2,7 +2,7 @@
 // OPT-IN checks against a real Mestra Remote host through a real relay (not part of `npm test`). Tickets are signed here with a TEST
 // key that only a test build of the host trusts. Never clicks or types: every input is a mouse MOVE.
 //   RH_ID=wss://../ws/id RH_RELAY=wss://../ws/relay RH_KEY=<server key> RH_HOST=<screen id> RH_HOST_KEY=<43 characters, base64url> RH_SEED=<file: signing seed, base64url>
-//   RH_OTHER_SEED=<file> RH_OUT=<dir> node tools/run-host-check.mjs <shot|refusals|viewonly|hold|try|first|fps|input> [seconds]
+//   RH_OTHER_SEED=<file> RH_OUT=<dir> node tools/run-host-check.mjs <shot|refusals|viewonly|corners|hold|try|build|first|fps|input|still> [seconds]
 // RH_HOST_KEY is read from the host itself over a channel that is not the relay: the viewer refuses anyone who answers with another key.
 import nacl from 'tweetnacl';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -14,6 +14,7 @@ import { hbb } from '../src/proto.js';
 import { handshake, type HandshakeResult } from '../src/handshake.js';
 import { decodeMessage, encodeMessage } from '../src/framing.js';
 import { mouseMessage } from '../src/input.js';
+import { SETTLED, traffic, type Got } from './still.js';
 import type { CodecSupport } from '../src/codecs.js';
 // @ts-expect-error plain .mjs helpers
 import { summary } from '../perf/stats.mjs';
@@ -44,16 +45,30 @@ function mint(t: Spec = {}): string {
   return Buffer.concat([p, sig]).toString('base64url');
 }
 
+// RH_CODECS=vp9 (a comma-separated list, best first): what the sessions offer. Unset: everything in the browser runs, VP9 in the raw ones.
+const codecs = process.env.RH_CODECS?.split(',');
+
 // --- a raw client: the viewer's own handshake, then any message, with none of the viewer's own limits ---
-const vp9: CodecSupport = { supported: [{ codec: 'vp9', codecString: 'vp09.00.40.08', hardwareAcceleration: 'no-preference' }] };
-interface Raw extends HandshakeResult { frames: number; cursor: { t: number; x: number; y: number }[]; closed: { t: number; reason: string } | null; login: number }
-async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket', hostKey = base.hostKey): Promise<Raw> {
+// It offers VP9, or what RH_CODECS names; it decodes nothing, and notes each frame: when it came, the host's own clock (ms), its size.
+const STRINGS: Record<string, string> = { h264: 'avc1.640033', vp9: 'vp09.00.40.08', av1: 'av01.0.08M.08' };
+const offeredFor = (names: string[]): CodecSupport['supported'] => names.map((codec) => {
+  const codecString = STRINGS[codec]; if (!codecString) throw new Error(`RH_CODECS: ${codec}?`);
+  return { codec: codec as 'h264' | 'vp9' | 'av1', codecString, hardwareAcceleration: 'no-preference' };
+});
+const offered: CodecSupport = { supported: offeredFor(codecs ?? ['vp9']) };
+interface Raw extends HandshakeResult { frames: number; got: Got[]; codecs_seen: Set<string>; cursor: { t: number; x: number; y: number }[]; closed: { t: number; reason: string } | null; login: number }
+async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket', hostKey = base.hostKey, codecsOffered = offered): Promise<Raw> {
   // mode 'control': the login does not ask the host to ignore input, so only the ticket can stop it.
-  const r = await handshake({ ...base, hostKey, credential, credentialKind: kind, mode: 'control', codecs: Promise.resolve(vp9), fps: 30, mark: () => {} }) as Raw;
-  Object.assign(r, { frames: 0, cursor: [], closed: null, login: Date.now() });
+  const r = await handshake({ ...base, hostKey, credential, credentialKind: kind, mode: 'control', codecs: Promise.resolve(codecsOffered), fps: 30, mark: () => {} }) as Raw;
+  Object.assign(r, { frames: 0, got: [], codecs_seen: new Set(), cursor: [], closed: null, login: Date.now() });
   r.stream.onFrame = (b) => {
     const m = decodeMessage(b);
-    if (m.video_frame) { r.frames++; r.stream.send(encodeMessage({ misc: { video_received: true } })); }
+    if (m.video_frame) {
+      r.frames++;
+      for (const k of ['h264s', 'vp9s', 'av1s', 'h265s', 'vp8s'] as const) for (const f of m.video_frame[k]?.frames ?? []) {
+        r.codecs_seen.add(k.slice(0, -1)); r.got.push({ t: Date.now(), pts: Number(f.pts ?? 0), bytes: f.data?.length ?? 0, key: !!f.key });
+      }
+      r.stream.send(encodeMessage({ misc: { video_received: true } })); }
     else if (m.test_delay) r.stream.send(encodeMessage({ test_delay: { time: m.test_delay.time } }));
     else if (m.cursor_position) r.cursor.push({ t: Date.now(), x: m.cursor_position.x ?? 0, y: m.cursor_position.y ?? 0 });
     else if (m.misc?.close_reason) r.closed ??= { t: Date.now(), reason: m.misc.close_reason };
@@ -69,6 +84,7 @@ async function observer(): Promise<Raw> {
   return o;
 }
 const move = (r: Raw, x: number, y: number) => { const d = r.peerInfo.displays?.[0]; r.stream.send(encodeMessage(mouseMessage({ type: 'move', x, y }, { x: d?.x ?? 0, y: d?.y ?? 0 }))); };
+const seen = (...rs: Raw[]) => [...new Set(rs.flatMap((r) => [...r.codecs_seen]))].join('+') || 'no frame';
 const size = (r: Raw) => ({ w: r.peerInfo.displays?.[0]?.width ?? 0, h: r.peerInfo.displays?.[0]?.height ?? 0 });
 const attempt = async (name: string, cred: string, kind: 'ticket' | 'password' = 'ticket', hostKey?: string) => {
   const t = Date.now();
@@ -76,8 +92,7 @@ const attempt = async (name: string, cred: string, kind: 'ticket' | 'password' =
   catch (e: any) { return { name, admitted: false, code: e.code, message: e.message, ms: Date.now() - t }; }
 };
 
-// RH_CODECS=vp9 (a comma-separated list): what the browser runs offer. RH_SLOW=<kbps>[:<ms each way>]: every wss connection goes through a narrow link on this machine.
-const codecs = process.env.RH_CODECS?.split(',');
+// RH_SLOW=<kbps>[:<ms each way>]: every wss connection goes through a narrow link on this machine.
 const slow = process.env.RH_SLOW ? await (async () => {
   const [kbps, delay] = process.env.RH_SLOW!.split(':').map(Number); const u = new URL(base.relayUrl);
   if (u.protocol !== 'wss:' || new URL(base.idUrl).host !== u.host) throw new Error('RH_SLOW needs one wss relay');
@@ -110,7 +125,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
     });
   } finally { await browser.close(); web.close(); }
 }
-const start = (page: Page, mode: 'view' | 'control') => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode, ...(codecs ? { codecs } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
+const start = (page: Page, mode: 'view' | 'control', only = codecs) => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode, ...(only ? { codecs: only } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
 async function appLink(file: string): Promise<(r: unknown, base: string, mode: string) => string | null> {
   const { build } = await import('esbuild');
@@ -179,7 +194,7 @@ const commands: Record<string, () => Promise<unknown>> = {
     console.log(JSON.stringify({ session, login: r.login }));
     const until = Date.now() + Number(arg ?? '60') * 1000;
     while (!r.closed && Date.now() < until) await sleep(10);
-    const res = { session, frames: r.frames, closed: r.closed }; r.stream.close(); return res;
+    const res = { session, codec: seen(r), frames: r.frames, closed: r.closed }; r.stream.close(); return res;
   },
   /** One login attempt with a good ticket. */
   try: () => attempt('good ticket', mint()),
@@ -221,10 +236,43 @@ const commands: Record<string, () => Promise<unknown>> = {
       if (hit) { lat.push(hit.t - t); offsets.push([hit.x - x, hit.y - y]); } else missed++;
       await sleep(450 + i * 13);
     }
-    c.stream.close(); o.stream.close(); return { missed, offsets, latencyMs: summary(lat), samples: lat };
+    c.stream.close(); o.stream.close(); return { codec: seen(c, o), link: slow ? process.env.RH_SLOW : 'as it is', missed, offsets, latencyMs: summary(lat), samples: lat };
+  },
+  /**
+   * Step 14a, a still screen, in one codec (H.264 unless RH_CODECS says). The built viewer draws the picture: 4 s after the start, 4 s after the notice
+   * folds and 4 s after a refresh it must be as sharp as it is some seconds later. A raw session beside it counts what the still screen costs (the
+   * notice's clock ticks every second, so it can't be 0) and asks for the refresh, which must bring a key frame. [seconds]: how long to count for.
+   */
+  still: async () => {
+    const want = codecs ?? ['h264']; if (want.length !== 1) throw new Error('still: one codec');
+    const secs = Number(arg ?? '25'), r = await raw(mint(), 'ticket', base.hostKey, { supported: offeredFor(want) }); await sleep(1500);
+    const result = await withPage(async (open) => {
+      const { page, close } = await open(); const v = await start(page, 'view', want), t0 = Date.now(), from = r.got.length;
+      const till = (ms: number) => sleep(Math.max(0, t0 + ms - Date.now()));
+      const grab = (name: string) => page.evaluate((n) => {
+        const from = document.getElementById('screen') as HTMLCanvasElement, c = document.createElement('canvas'); c.width = from.width; c.height = from.height;
+        const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(from, 0, 0); ((window as any).kept ??= {})[n] = x.getImageData(0, 0, c.width, c.height);
+      }, name);
+      // Difference per colour, 0 to 255, over the top four fifths: the notice is in the rest.
+      const diff = (a: string, b: string) => page.evaluate(([p, q]) => {
+        const k = (window as any).kept, u = k[p!] as ImageData, w = k[q!] as ImageData; if (u.width !== w.width || u.height !== w.height) return null;
+        const end = u.width * Math.floor(u.height * 0.8) * 4; let sum = 0, worst = 0;
+        for (let i = 0; i < end; i++) { if (i % 4 === 3) continue; const d = Math.abs(u.data[i]! - w.data[i]!); sum += d; if (d > worst) worst = d; }
+        return { mean: Math.round(sum / (end * 0.75) * 1000) / 1000, worst };
+      }, [a, b]);
+      await grab('first'); await till(4000); await grab('start+4'); await till(8500); await grab('start+8.5');
+      await till(14500); await grab('fold+4'); await till(Math.max(20, SETTLED + secs + 1) * 1000); await grab('settled');
+      const counted = r.got.slice(from), n = r.got.length, t = Date.now(); r.stream.send(encodeMessage({ misc: { refresh_video: true } }));
+      await sleep(4000); await grab('refresh+4'); await sleep(5000); await grab('refresh+9');
+      const after = r.got.slice(n), keys = after.filter((f) => f.key), res = { codec: v.info.codec, rawCodec: seen(r), closed: r.closed, started: new Date(t0).toISOString(), refreshAsked: new Date(t).toISOString(),
+        sharp: { firstAgainstLater: await diff('first', 'start+8.5'), afterStart: await diff('start+4', 'start+8.5'), afterFold: await diff('fold+4', 'settled'), afterRefresh: await diff('refresh+4', 'refresh+9'), refreshAgainstBefore: await diff('refresh+4', 'settled') },
+        refresh: { keyFrames: keys.length, ms: keys[0] ? keys[0].t - t : null, bytes: keys[0]?.bytes ?? null }, traffic: traffic(counted), frames: counted.map((f) => [f.pts - counted[0]!.pts, f.bytes, f.key ? 1 : 0]) };
+      await page.evaluate(() => (window as any).perf.stop()); await close(); return res;
+    });
+    r.stream.close(); return result;
   },
 };
 const run = commands[cmd ?? '']; if (!run) throw new Error(`unknown command ${cmd}`);
 const result = await run();
-writeFileSync(`${out}/${cmd}.json`, JSON.stringify(result, null, 1)); console.log(JSON.stringify(result, null, 1));
+writeFileSync(`${out}/${cmd}.json`, JSON.stringify(result, null, 1)); console.log(JSON.stringify(result, (k, v) => cmd === 'still' && k === 'frames' ? undefined : v, 1)); // each frame is in the file
 process.exit(0);
