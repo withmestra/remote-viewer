@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A fake of the whole server side: hbbs /ws/id, hbbr /ws/relay and a RustDesk host with the same
+// handshake (SignedId, kx v1, Hash, LoginRequest, PeerInfo, VideoFrame). Lives in the tests so no PC is needed.
+import { WebSocketServer, type WebSocket as WsSocket } from 'ws';
+import type { AddressInfo } from 'node:net';
+import nacl from 'tweetnacl';
+import { hbb } from '../src/proto.js';
+import { StreamCipher, loginHash } from '../src/crypto.js';
+
+export type HostMode = 'ok' | 'offline' | 'no-pk' | 'bad-sig' | 'wrong-id' | 'hash-without-signed-id' | 'oversize' | 'unsigned-host-id' | 'drop-after-login' | 'drop-first-time';
+
+export class FakeHost {
+  readonly hostId = '123456789';
+  readonly password = 'correct horse';
+  readonly server = nacl.sign.keyPair();
+  readonly hostSign = nacl.sign.keyPair();
+  readonly hostBox = nacl.box.keyPair();
+  mode: HostMode = 'ok';
+  /** What the real host does: take H.265 if offered. */
+  greedyH265 = true;
+  received: hbb.Message[] = [];
+  rendezvous: hbb.RendezvousMessage[] = [];
+  logins: hbb.ILoginRequest[] = [];
+  sockets = new Set<WsSocket>();
+  loginCount = 0;
+  live = new Set<(m: hbb.IMessage) => void>();
+  frame = { data: new Uint8Array([0, 0, 0, 1, 0x65, 1, 2, 3]), key: true, pts: 0 };
+  private wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  private uuid = 'uuid-1234';
+
+  get port() { return (this.wss.address() as AddressInfo).port; }
+  get serverKey() { return Buffer.from(this.server.publicKey).toString('base64'); }
+  get idUrl() { return `ws://127.0.0.1:${this.port}/ws/id`; }
+  get relayUrl() { return `ws://127.0.0.1:${this.port}/ws/relay`; }
+  get allText() { return JSON.stringify([this.rendezvous, this.received, this.logins]); }
+
+  constructor() {
+    this.wss.on('connection', (ws, req) => {
+      this.sockets.add(ws); ws.on('close', () => this.sockets.delete(ws));
+      ws.on('error', () => {});
+      if (req.url === '/ws/id') this.id(ws); else if (req.url === '/ws/relay') this.relay(ws); else ws.close();
+    });
+  }
+  async ready() { if (!this.wss.address()) await new Promise((r) => this.wss.once('listening', r)); return this; }
+  async close() { for (const s of this.sockets) s.terminate(); await new Promise((r) => this.wss.close(r)); }
+
+  private signedIdPk(id: string, pk: Uint8Array, key: Uint8Array, kx = 0) {
+    return nacl.sign(hbb.IdPk.encode({ id, pk, kx_version: kx }).finish(), key);
+  }
+
+  private id(ws: WsSocket) {
+    ws.on('message', (data: Buffer) => {
+      const m = hbb.RendezvousMessage.decode(new Uint8Array(data)); this.rendezvous.push(m);
+      if (!m.punch_hole_request) return;
+      const send = (o: hbb.IRendezvousMessage) => ws.send(hbb.RendezvousMessage.encode(o).finish());
+      if (this.mode === 'offline') return send({ punch_hole_response: { failure: hbb.PunchHoleResponse.Failure.OFFLINE } });
+      if (!m.punch_hole_request.force_relay) return; // stock hbbs gives no signed key without force_relay
+      let pk: Uint8Array | undefined;
+      if (this.mode === 'bad-sig') pk = this.signedIdPk(this.hostId, this.hostSign.publicKey, nacl.sign.keyPair().secretKey);
+      else if (this.mode === 'wrong-id') pk = this.signedIdPk('999999999', this.hostSign.publicKey, this.server.secretKey);
+      else if (this.mode !== 'no-pk') pk = this.signedIdPk(this.hostId, this.hostSign.publicKey, this.server.secretKey);
+      send({ relay_response: { uuid: this.uuid, relay_server: 'x', ...(pk ? { pk } : {}) } });
+    });
+  }
+
+  private relay(ws: WsSocket) {
+    let cipher: StreamCipher | null = null;
+    const raw = (b: Uint8Array) => ws.send(b);
+    const send = (o: hbb.IMessage) => { const b = hbb.Message.encode(o).finish(); raw(cipher ? cipher.seal(b) : b); };
+    let hash = { salt: 'salty', challenge: 'chal' };
+    let stage: 'request' | 'key' | 'login' | 'live' = 'request';
+    ws.on('message', (data: Buffer) => {
+      let buf: Uint8Array = new Uint8Array(data);
+      if (stage === 'request') {
+        const m = hbb.RendezvousMessage.decode(buf); this.rendezvous.push(m);
+        if (m.request_relay?.uuid !== this.uuid) return ws.close(1008);
+        stage = 'key';
+        if (this.mode === 'hash-without-signed-id') return send({ hash });
+        return send({ signed_id: { id: this.mode === 'unsigned-host-id' ? hbb.IdPk.encode({ id: this.hostId, pk: this.hostBox.publicKey }).finish() : this.signedIdPk(this.hostId, this.hostBox.publicKey, this.hostSign.secretKey, 1) } });
+      }
+      if (cipher) buf = cipher.open(buf);
+      const m = hbb.Message.decode(buf);
+      if (stage === 'key' && m.public_key) {
+        const pk = m.public_key as { symmetric_value: Uint8Array; asymmetric_value: Uint8Array; kx_version: number };
+        const key = nacl.box.open(pk.symmetric_value, new Uint8Array(24), pk.asymmetric_value, this.hostBox.secretKey);
+        if (!key) return ws.close();
+        cipher = StreamCipher.fromNegotiated(key, false, { initiatorPk: pk.asymmetric_value, responderPk: this.hostBox.publicKey, advertised: 1, picked: pk.kx_version });
+        stage = 'login'; return send({ hash });
+      }
+      if (stage === 'login' && m.login_request) {
+        this.logins.push(m.login_request); this.loginCount++;
+        const want = loginHash(this.password, hash.salt, hash.challenge);
+        if (!Buffer.from(m.login_request.password ?? []).equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
+        send({ login_response: { peer_info: { username: 'mestra', hostname: 'fake', platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
+        stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
+        if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
+        return;
+      }
+      if (stage === 'live') {
+        this.received.push(m);
+        if (m.misc?.refresh_video) {
+          const sd = this.logins.at(-1)?.option?.supported_decoding;
+          const f = { frames: [this.frame] };
+          if (this.mode === 'oversize') return raw(new Uint8Array(17 * 1024 * 1024));
+          if (this.greedyH265 && sd?.ability_h265) send({ video_frame: { h265s: f } });
+          else if (sd?.ability_h264) send({ video_frame: { h264s: f } });
+          else if (sd?.ability_vp9) send({ video_frame: { vp9s: f } });
+          else if (sd?.ability_av1) send({ video_frame: { av1s: f } });
+        }
+      }
+    });
+  }
+
+  /** Push a video message to every live viewer, as the host would between refreshes. */
+  pushVideo(codec: 'h264s' | 'vp9s' | 'h265s' | 'av1s', frames: hbb.IEncodedVideoFrame[]) { for (const send of this.live) send({ video_frame: { [codec]: { frames } } }); }
+  pushTestDelay(time: number) { for (const send of this.live) send({ test_delay: { time } }); }
+}
