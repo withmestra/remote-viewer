@@ -1,0 +1,28 @@
+{
+ "date": "2026-12-16T05:33:04.266Z",
+ "size": "3840x2160",
+ "seconds": 10,
+ "runs": {
+  "3840x2160@60": {
+   "sentFps": 60.14707057788698,
+   "decodedFps": 60.047158500515074,
+   "paintedFps": 60.047158500515074,
+   "droppedFrames": 0,
+   "rafFps": 60.047158500515074,
+   "decodeMs": {
+    "n": 601,
+    "p50": 3.800000000745058,
+    "p95": 4,
+    "max": 6
+   },
+   "maxGapMs": 20.300048828125,
+   "longTasks": 0,
+   "longTaskMs": 0,
+   "maxLongTaskMs": 0,
+   "mbit": 83.05125649427885,
+   "lateSends": 0,
+   "codec": "h264",
+   "firstFrameMs": 117.800048828125
+  }
+ }
+}

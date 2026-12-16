@@ -1,0 +1,49 @@
+{
+ "date": "2026-12-16T05:31:54.591Z",
+ "size": "1920x1080",
+ "seconds": 10,
+ "runs": {
+  "1920x1080@30": {
+   "sentFps": 29.99730024297143,
+   "decodedFps": 29.99730024297143,
+   "paintedFps": 29.99730024297143,
+   "droppedFrames": 0,
+   "rafFps": 60.09459148675276,
+   "decodeMs": {
+    "n": 301,
+    "p50": 1.300000000745058,
+    "p95": 1.5,
+    "max": 2.399999998509884
+   },
+   "maxGapMs": 36.39990234375,
+   "longTasks": 0,
+   "longTaskMs": 0,
+   "maxLongTaskMs": 0,
+   "mbit": 4.670347668708772,
+   "lateSends": 0,
+   "codec": "h264",
+   "firstFrameMs": 504.599853515625
+  },
+  "1920x1080@60": {
+   "sentFps": 60.06456190846058,
+   "decodedFps": 60.06456190846058,
+   "paintedFps": 59.36497466493442,
+   "droppedFrames": 0,
+   "rafFps": 60.06456190846058,
+   "decodeMs": {
+    "n": 601,
+    "p50": 1.1000000014901161,
+    "p95": 1.300000000745058,
+    "max": 2.699999999254942
+   },
+   "maxGapMs": 20.89990234375,
+   "longTasks": 0,
+   "longTaskMs": 0,
+   "maxLongTaskMs": 0,
+   "mbit": 6.297949809610922,
+   "lateSends": 0,
+   "codec": "h264",
+   "firstFrameMs": 50.39990234375
+  }
+ }
+}

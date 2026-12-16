@@ -13,7 +13,7 @@ window.perf = {
     tImport = now();
     let firstResolve; const first = new Promise((r) => { firstResolve = r; });
     session = await connect({
-      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, ticket: cfg.password, mode: cfg.mode,
+      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, password: cfg.password, mode: cfg.mode,
       canvas: document.getElementById('screen'),
       onState: (s, e) => { states.push([now(), s, e?.code]); },
       onStats: (s) => {
@@ -41,6 +41,17 @@ window.perf = {
   mark() { return frames.length; },
   /** Frames recorded since index i: [t, cumulativeBytes, decodeMs, key, frameBytes]. */
   framesSince(i) { return frames.slice(i); },
+  /** The viewer's own counters (decoded and painted frames, stalls). */
+  counts() { const s = session.stats(); return { frames: s.frames, painted: s.framesPainted, bytes: s.bytes, dropped: s.droppedFrames, stalled: s.stalled, reconnects: s.reconnects }; },
+  /** Count requestAnimationFrame callbacks and long tasks over ms: how busy the page's main thread is. */
+  probe(ms) {
+    return new Promise((res) => {
+      let raf = 0, long = 0, longMs = 0, maxLong = 0; const t0 = performance.now();
+      const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) { long++; longMs += e.duration; maxLong = Math.max(maxLong, e.duration); } }); po.observe({ type: 'longtask', buffered: false });
+      const tick = () => { raf++; if (performance.now() - t0 < ms) requestAnimationFrame(tick); else { po.disconnect(); res({ raf, ms: performance.now() - t0, long, longMs, maxLong }); } };
+      requestAnimationFrame(tick);
+    });
+  },
   state() { return { states, errors, info }; },
   stop() { session?.disconnect(); session = null; },
 };
