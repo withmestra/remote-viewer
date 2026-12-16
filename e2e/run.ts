@@ -511,6 +511,16 @@ if (MODE === 'shots') {
       await ctx.close().catch(() => {}); await r.close();
     }
   } catch (e) { ok(false, `Close reason threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+  // Closing the tab with a mouse button and a key held: both are released first, then the reason (mouse- ... REASON).
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    const box = (await p.locator('#screen').boundingBox())!; await p.mouse.move(box.x + 40, box.y + 40); await p.mouse.down(); await p.keyboard.down('a'); await p.waitForTimeout(200);
+    await p.close({ runBeforeUnload: true }); await new Promise((x) => setTimeout(x, 800));
+    const seq = r.host.received.map((m: any) => (m.mouse_event ? (((m.mouse_event.mask ?? 0) & 7) === 1 ? 'mouse+' : ((m.mouse_event.mask ?? 0) & 7) === 2 ? 'mouse-' : '') : m.key_event ? (m.key_event.down ? 'key+' : 'key-') : m.misc?.close_reason ? 'REASON' : '')).filter(Boolean);
+    const last = seq.filter((x: string) => x !== 'mouse+' && x !== 'key+');
+    ok(seq.at(-1) === 'REASON' && seq.includes('mouse-') && seq.includes('key-') && seq.filter((x: string) => x === 'REASON').length === 1, `Leaving with a button and a key held [${ENGINE}]: ${seq.join(' ')}`);
+    void last; await ctx.close().catch(() => {}); await r.close();
+  } catch (e) { ok(false, `Leaving held threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
   // Keyboard only: the Shortcuts menu opens from the keyboard, items are reached by Tab and run by Enter, Escape closes it and the picture has the keyboard again.
   try {
     const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');

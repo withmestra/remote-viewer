@@ -93,7 +93,9 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   // Everything is let go at once, also while a clipboard question is open (Ctrl must not stay down until it is answered), and the switcher closes with Alt.
   const releaseAll = () => { const was = switching(); epoch++; swallowed.clear(); releaseButtons(); underCommand.clear(); session.releaseKeys(); if (was) opts.onSwitcherClosed?.(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
-  const onPageHide = () => releaseAll(); // Firefox sends no blur or key-up when a page is reloaded or left with a key held; the page's own end-of-life events are the last chance
+  const onPageHide = () => releaseAll();
+  // The session asks for this first when the page is left, so the release always goes out before the close reason, whichever listener was added first.
+  const offLeaving = session.onLeaving?.(releaseAll); // Firefox sends no blur or key-up when a page is reloaded or left with a key held; the page's own end-of-life events are the last chance
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);
   canvas.addEventListener('pointermove', onMove);
@@ -106,7 +108,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     if (typeof window !== 'undefined') { window.addEventListener('pagehide', onPageHide); window.addEventListener('beforeunload', onPageHide); }
   }
   return () => {
-    detached = true; // a paste still waiting on the clipboard prompt must not send its key after this
+    offLeaving?.(); detached = true; // a paste still waiting on the clipboard prompt must not send its key after this
     canvas.removeEventListener('pointercancel', releaseButtons); canvas.removeEventListener('lostpointercapture', releaseButtons);
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);

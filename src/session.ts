@@ -118,6 +118,8 @@ export interface Session {
   sendShortcut(id: ShortcutId | SwitchStep): boolean;
   /** Modifiers a shortcut is holding for the window switcher (empty when closed): typed keys must carry them or the screen would let go of Alt. */
   switcherHeld(): string[];
+  /** Run `f` first when the page is being left (before the close reason goes), so an attached input can release its held buttons and keys. Returns a remover. */
+  onLeaving(f: () => void): () => void;
   /** Release every key the screen believes is held (call on blur, hide, and before handing focus elsewhere). */
   releaseKeys(): void;
   /** Hand control back (true) or take it again (false) without a new session: input and clipboard stop in both directions and the screen is asked to ignore both. */
@@ -352,8 +354,10 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   };
 
   // A closed or reloaded tab is the viewer closing the session too. Keys are let go first so none stays down if the host closes at once.
-  const onLeave = () => { if (state !== 'connected') return; const s = live(); if (s) for (const m of freeKeys()) trySend(s, m); sayClosing(); };
-  if (typeof window !== 'undefined') { window.addEventListener('pagehide', onLeave); window.addEventListener('beforeunload', onLeave); closed.then(() => { window.removeEventListener('pagehide', onLeave); window.removeEventListener('beforeunload', onLeave); }); }
+  // One ordered path whichever listener was added first: whatever input is attached lets go of its buttons and keys, then the rest, then the reason goes.
+  const leaving = new Set<() => void>();
+  const onLeave = () => { if (state !== 'connected') return; for (const f of [...leaving]) { try { f(); } catch { /* keep going */ } } const s = live(); if (s) for (const m of freeKeys()) trySend(s, m); sayClosing(); };
+  if (typeof window !== 'undefined') { window.addEventListener('pagehide', onLeave); window.addEventListener('beforeunload', onLeave); const w = window; closed.then(() => { w.removeEventListener('pagehide', onLeave); w.removeEventListener('beforeunload', onLeave); }); }
 
   setState('connecting');
   try { await attempt(); } catch (e) { const ve = e instanceof ViewerError ? e : new ViewerError('PROTOCOL', 'connect failed'); finish(ve); throw ve; }
@@ -441,5 +445,6 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     },
     remoteSize: () => ({ ...remote }),
     disconnect() { sayClosing(); finish(null); },
+    onLeaving(f) { leaving.add(f); return () => { leaving.delete(f); }; },
   };
 }
