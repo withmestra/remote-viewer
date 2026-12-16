@@ -13,7 +13,7 @@ window.perf = {
     tImport = now();
     let firstResolve; const first = new Promise((r) => { firstResolve = r; });
     session = await connect({
-      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, ticket: cfg.password, mode: cfg.mode,
+      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, ticket: cfg.password, mode: cfg.mode, codecs: cfg.codecs, fps: cfg.fps, quality: cfg.quality, warmDecoder: cfg.warmDecoder, earlyRefresh: cfg.earlyRefresh,
       canvas: document.getElementById('screen'),
       onState: (s, e) => { states.push([now(), s, e?.code]); },
       onStats: (s) => {
@@ -23,7 +23,7 @@ window.perf = {
     });
     await Promise.race([first, session.closed.then((e) => { throw e ?? new Error('closed'); })]);
     const o = info.timeOrigin;
-    return { tCall, tImport, importMs: tImport - tCall, tFirstFrame: frames[0][0], clickToFirstFrame: frames[0][0] - tCall,
+    return { tCall, tImport, importMs: tImport - tCall, tFirstFrame: frames[0][0], clickToFirstFrame: frames[0][0] - tCall, firstDecodeMs: frames[0][2], firstFrameBytes: frames[0][4], firstKey: frames[0][3],
       stages: Object.fromEntries(Object.entries(ts).map(([k, v]) => [k, o + v - tCall])), info };
   },
   /** One mouse move; returns the epoch ms just before it was handed to the viewer. */
@@ -37,6 +37,17 @@ window.perf = {
       session.sendMouse({ type: 'move', x: Math.round(w * (0.5 + 0.4 * Math.sin(t * 1.3))), y: Math.round(h * (0.5 + 0.4 * Math.sin(t * 0.9 + 1))) });
       if (performance.now() - t0 >= ms) { clearInterval(id); res(); }
     }, 16); });
+  },
+  /** Ask for n key frames, gap ms apart; resolves with, per ask, ms to the next key frame and its bytes (null when none came in 5 s). */
+  async keyframes(n, gap) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const m = frames.length, t0 = now(); session.requestKeyframe();
+      let hit = null; while (!hit && now() - t0 < 5000) { hit = frames.slice(m).find((f) => f[3] === 1); if (!hit) await new Promise((r) => setTimeout(r, 2)); }
+      out.push(hit ? { ms: hit[0] - t0, bytes: hit[4], decodeMs: hit[2] } : null);
+      await new Promise((r) => setTimeout(r, gap));
+    }
+    return out;
   },
   mark() { return frames.length; },
   /** Frames recorded since index i: [t, cumulativeBytes, decodeMs, key, frameBytes]. */

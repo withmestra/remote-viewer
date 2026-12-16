@@ -52,6 +52,9 @@ export class VideoPipeline {
   constructor(private deps: DecoderDeps, private support: CodecSupport,
     private hooks: { requestRefresh(): void; onFrame(s: FrameStat): void; onFatal(e: ViewerError): void }) {}
 
+  /** Create and configure the decoder for the preferred codec before any frame arrives. */
+  prewarm(): void { if (!this.decoder && !this.closed && this.support.supported[0]) this.reset(this.support.supported[0]); }
+
   /** Feed one VideoFrame message. */
   push(vf: hbb.IVideoFrame): void {
     if (this.closed) return;

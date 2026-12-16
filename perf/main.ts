@@ -11,7 +11,10 @@ import { startImpairment } from './impair.mjs';
 import { summary } from './stats.mjs';
 
 const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`set ${k}`); })();
-const base = { idUrl: env('RD_ID', 'ws://127.0.0.1:8099/ws/id'), relayUrl: env('RD_RELAY', 'ws://127.0.0.1:8099/ws/relay'), hostId: env('RD_HOST'), serverKey: env('RD_KEY'), password: env('RD_PASS') };
+const base = { idUrl: env('RD_ID', 'ws://127.0.0.1:8099/ws/id'), relayUrl: env('RD_RELAY', 'ws://127.0.0.1:8099/ws/relay'), hostId: env('RD_HOST'), serverKey: env('RD_KEY'), password: env('RD_PASS'),
+  codecs: process.env.RD_CODEC ? process.env.RD_CODEC.split(',') : undefined, fps: process.env.RD_FPS ? Number(process.env.RD_FPS) : undefined, quality: process.env.RD_QUALITY ? Number(process.env.RD_QUALITY) : undefined,
+  warmDecoder: process.env.RD_WARM === '0' ? false : undefined, earlyRefresh: process.env.RD_EARLY_REFRESH === '0' ? false : undefined };
+const MODES = env('PERF_MODES', 'view,control').split(',') as ('view' | 'control')[];
 const N = Number(env('PERF_N', '20'));                 // first-frame and input-latency runs per profile
 const FPS_N = Number(env('PERF_FPS_N', '20'));         // 30 s static + 30 s sweep sessions, baseline
 const FPS_N_IMP = Number(env('PERF_FPS_IMPAIRED_N', '5'));
@@ -68,7 +71,15 @@ async function firstFrameRuns(cfgBase: typeof base, mode: 'view' | 'control') {
   // time between consecutive stages, for the table
   const seq = ['t_ws_open', 't_signed_key', 't_relay_paired', 't_login', 't_first_frame'];
   const deltas = Object.fromEntries(seq.map((k, j) => [k, summary(rows.map((r) => r.stages[k] - r.stages[j ? seq[j - 1] : 't_connect_start']))]));
-  return { failed, clickToFirstFrame: summary(rows.map((r) => r.clickToFirstFrame)), stages, deltas, codec: rows[0]?.info, raw: rows.map((r) => ({ c2f: r.clickToFirstFrame, import: r.importMs, ...r.stages })) };
+  return { failed, clickToFirstFrame: summary(rows.map((r) => r.clickToFirstFrame)), stages, deltas, codec: rows[0]?.info, raw: rows.map((r) => ({ c2f: r.clickToFirstFrame, firstDecodeMs: (r as any).firstDecodeMs, firstFrameBytes: (r as any).firstFrameBytes, import: r.importMs, ...r.stages })) };
+}
+
+async function keyframeRuns(cfgBase: typeof base, n: number) {
+  const { page, close } = await newPage(); let rows: ({ ms: number; bytes: number; decodeMs: number } | null)[] = [];
+  try { await startSession(page, { ...cfgBase, mode: 'control' }); await sleep(4000); rows = await page.evaluate(([k, g]) => (window as any).perf.keyframes(k, g), [n, Number(env('PERF_KEY_GAP_MS', '2000'))]); }
+  finally { await page.evaluate(() => (window as any).perf.stop()).catch(() => {}); await close(); }
+  const ok = rows.filter((r): r is NonNullable<typeof r> => !!r);
+  return { n: ok.length, missed: rows.length - ok.length, ms: summary(ok.map((r) => r.ms)), kb: summary(ok.map((r) => r.bytes / 1024)), decodeMs: summary(ok.map((r) => r.decodeMs)), raw: rows };
 }
 
 async function fpsRuns(cfgBase: typeof base, n: number) {
@@ -76,7 +87,7 @@ async function fpsRuns(cfgBase: typeof base, n: number) {
   for (let i = 0; i < n; i++) {
     const { page, close } = await newPage();
     try {
-      await startSession(page, { ...cfgBase, mode: 'control' }); await sleep(1500);
+      await startSession(page, { ...cfgBase, mode: 'control' }); await sleep(Number(env('PERF_SETTLE_MS', '6000')));
       const win = async (kind: 'static' | 'sweep') => {
         const m0 = await page.evaluate(() => (window as any).perf.mark()); const t0 = Date.now();
         if (kind === 'sweep') await page.evaluate((ms) => (window as any).perf.sweep(ms), WINDOW_MS); else await sleep(WINDOW_MS);
@@ -85,7 +96,8 @@ async function fpsRuns(cfgBase: typeof base, n: number) {
         const f = fr.filter((x) => x[0] >= t0 && x[0] <= t1);
         const secs = (t1 - t0) / 1000; const bytes = f.reduce((s, x) => s + x[4], 0);
         const gaps = f.slice(1).map((x, j) => x[0] - f[j][0]);
-        return { fps: f.length / secs, kbps: (bytes * 8) / secs / 1000, frames: f.length, keys: f.filter((x) => x[3]).length, decode: f.map((x) => x[2]),
+        const perSec = Array.from({ length: Math.floor(secs) }, (_, k) => f.filter((x) => x[0] >= t0 + k * 1000 && x[0] < t0 + (k + 1) * 1000).length);
+        return { perSec, t0, t1, bytesTotal: bytes, fps: f.length / secs, kbps: (bytes * 8) / secs / 1000, frames: f.length, keys: f.filter((x) => x[3]).length, decode: f.map((x) => x[2]),
           maxGapMs: gaps.length ? Math.max(...gaps) : secs * 1000, gapsOver500: gaps.filter((g) => g > 500).length };
       };
       runs.push({ static: await win('static'), sweep: await win('sweep') });
@@ -145,8 +157,9 @@ try {
     const t = new URL(base.idUrl); const proxy = name === 'baseline' ? null : await startImpairment({ target: `${t.hostname}:${t.port || 80}`, ...prof });
     const cfg = proxy ? shaped(prof, proxy.port) : base; const r: any = (results.profiles[name] = { impairment: prof });
     try {
-      if (tests.has('first')) { log(' click-to-first-frame, view'); r.firstView = await firstFrameRuns(cfg, 'view'); save(); log(' control'); r.firstControl = await firstFrameRuns(cfg, 'control'); save(); }
+      if (tests.has('first')) { log(' click-to-first-frame, view'); if (MODES.includes('view')) { r.firstView = await firstFrameRuns(cfg, 'view'); save(); } if (MODES.includes('control')) { log(' control'); r.firstControl = await firstFrameRuns(cfg, 'control'); save(); } }
       if (tests.has('input')) { log(' input latency'); r.input = await inputRuns(cfg, base, N).catch((e: any) => ({ error: String(e?.code ?? e?.message ?? e) })); save(); }
+      if (tests.has('keyframe')) { log(' keyframes'); r.keyframes = await keyframeRuns(cfg, N); save(); }
       if (tests.has('fps')) { log(' frame rate and bitrate'); r.fps = await fpsRuns(cfg, name === 'baseline' ? FPS_N : FPS_N_IMP); save(); }
     } finally { proxy?.close(); }
   }
