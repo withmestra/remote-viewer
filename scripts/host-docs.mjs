@@ -3,7 +3,8 @@
 import { execFileSync } from 'node:child_process';
 
 export const HOST_DOCS = ['rustdesk/LICENCE', 'rustdesk/NOTICE', 'rustdesk/SOURCE-OFFER.md', 'rustdesk/MODIFICATIONS.md', 'rustdesk/THIRD-PARTY-LICENCES.txt'];
-export const UNFINISHED = /to be filled in|not included/i;
+// "to be filled in" in any case; our own marker "NOT INCLUDED" exactly: real third-party licence texts say "This code is not included".
+export const UNFINISHED = /(?:[tT][oO] [bB][eE] [fF][iI][lL][lL][eE][dD] [iI][nN])|NOT INCLUDED/;
 
 /** Problems in the host's committed documents (read from HEAD, not the working tree). `read(path)` returns the text or null when missing. */
 export function hostDocProblems(read, docs = HOST_DOCS) {

@@ -11,11 +11,14 @@ const finished = (f: string) => (HOST_DOCS as string[]).includes(f) ? 'Finished 
 
 describe('the host documents must be finished', () => {
   it('finished documents pass', () => { expect(hostDocProblems(finished)).toEqual([]); });
-  it.each([['to be filled in'], ['TO BE FILLED IN'], ['NOT INCLUDED'], ['Not Included']])('"%s" in any document stops it, naming the file', (phrase) => {
+  it.each([['to be filled in'], ['TO BE FILLED IN'], ['To Be Filled In'], ['NOT INCLUDED']])('"%s" in any document stops it, naming the file', (phrase) => {
     for (const f of HOST_DOCS as string[]) {
       const p = hostDocProblems((x: string) => (x === f ? `a line (${phrase}) here` : finished(x))) as string[];
       expect(p.length, f).toBe(1); expect(p[0], f).toContain(f);
     }
+  });
+  it('a real licence text saying "This code is not included" passes: only our own capitals marker counts', () => {
+    for (const t of ['This code is not included in the build.', 'Not Included', 'not included']) for (const f of HOST_DOCS as string[]) expect(hostDocProblems((x: string) => (x === f ? `licence text. ${t}\n` : finished(x))), `${f}: ${t}`).toEqual([]);
   });
   it('a missing document stops it, naming the file', () => {
     for (const f of HOST_DOCS as string[]) { const p = hostDocProblems((x: string) => (x === f ? null : finished(x))) as string[]; expect(p).toEqual([`${f} is missing`]); }
