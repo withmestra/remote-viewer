@@ -45,7 +45,7 @@ describe('R3-2/R3-4: the marks in the version, and the test-build label', () => 
   const run = (...args: string[]) => {
     const out = mkdtempSync(join(tmpdir(), 'rvpage-'));
     const cfgFile = join(out, 'cfg.json'); writeFileSync(cfgFile, JSON.stringify({ product: 'P', allowUnsigned: true, relays: [{ idUrl: 'wss://a.example/ws/id', relayUrl: 'wss://a.example/ws/relay', serverKey: Buffer.alloc(32, 1).toString('base64') }] }));
-    const deny = join(out, 'deny.txt'); writeFileSync(deny, 'zz-no-such-name-zz\n');
+    const deny = join(out, 'deny.txt'); writeFileSync(deny, `${['no', 'such', 'name'].join('_')}_${'q' + 'z'}\n`); // a name nothing holds (built from pieces so this file does not match it)
     const r = spawnSync('node', ['scripts/build-page.mjs', '--deny-names', deny, '--out', join(out, 'o'), '--config', cfgFile, ...args], { encoding: 'utf8' });
     const js = existsSync(join(out, 'o', 'viewer.js')) ? readFileSync(join(out, 'o', 'viewer.js'), 'utf8') : '';
     rmSync(out, { recursive: true }); return { r, js, version: /\d+\.\d+\.\d+\+[0-9a-f]+(-dev|-test)?/.exec(js)?.[0] ?? '' };
