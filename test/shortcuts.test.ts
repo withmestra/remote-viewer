@@ -42,18 +42,23 @@ describe('shortcut steps', () => {
   it('every shortcut is named by what it does, with its keys beside it', () => {
     expect(SHORTCUTS.map((s) => s.id)).toEqual(['ctrl-alt-del', 'task-manager', 'windows', 'run', 'explorer', 'desktop', 'settings', 'alt-tab', 'alt-f4', 'lock']);
     for (const s of SHORTCUTS) { expect(s.label.length).toBeGreaterThan(2); expect(s.keys.length).toBeGreaterThan(2); }
-    expect(SHORTCUTS.filter((s) => s.caution).map((s) => s.id)).toEqual(['ctrl-alt-del', 'lock']);
+    expect(SHORTCUTS.filter((s) => s.caution).map((s) => s.id)).toEqual(['ctrl-alt-del', 'alt-f4', 'lock']);
+    for (const s of SHORTCUTS.filter((x) => x.caution)) expect(s.risk, s.id).toMatch(/can /);
   });
 });
 
 function rig(opts: Parameters<typeof attachCanvasInput>[2] = {}, mac = false, switcher = !mac) {
-  const handlers = new Map<string, (e: any) => void>(); const keys: any[] = []; const shortcuts: string[] = []; let held = switcher ? ['Alt'] : [];
+  const handlers = new Map<string, (e: any) => void>(); const keys: any[] = []; const shortcuts: string[] = []; const mouse: any[] = []; const held = switcher ? ['Alt'] : [];
+  const docHandlers = new Map<string, (e: any) => void>(); const winHandlers = new Map<string, (e: any) => void>();
+  (globalThis as any).document = { visibilityState: 'visible', addEventListener: (t: string, h: any) => docHandlers.set(t, h), removeEventListener: () => {} };
+  (globalThis as any).window = { addEventListener: (t: string, h: any) => winHandlers.set(t, h), removeEventListener: () => {} };
   const canvas = { addEventListener: (t: string, h: (e: any) => void) => handlers.set(t, h), removeEventListener: (t: string) => handlers.delete(t), getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }), focus() {}, tabIndex: 0 } as unknown as HTMLCanvasElement;
-  const session = { capabilities: { input: true, clipboard: false }, remoteSize: () => ({ width: 100, height: 100 }), sendMouse: () => true, sendKey: (k: any) => { keys.push(k); return true; }, releaseKeys() {},
-    sendShortcut: (id: string) => { shortcuts.push(id); if (id === 'alt-tab-done') held = []; return true; }, switcherHeld: () => held } as unknown as Session;
+  let released = 0;
+  const session = { capabilities: { input: true, clipboard: false }, remoteSize: () => ({ width: 100, height: 100 }), sendMouse: (m: any) => { mouse.push(m); return true; }, sendKey: (k: any) => { keys.push(k); return true; }, releaseKeys() { released++; },
+    sendShortcut: (id: string) => { shortcuts.push(id); if (id === 'alt-tab-done') held.length = 0; return true; }, switcherHeld: () => held } as unknown as Session;
   attachCanvasInput(canvas, session, { macCommand: mac, ...opts });
   const key = (type: 'keydown' | 'keyup', k: any) => { const e = { code: 'KeyX', ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, isComposing: false, getModifierState: () => false, preventDefault() { this.prevented = true; }, prevented: false, ...k }; handlers.get(type)!(e); return e; };
-  return { keys, shortcuts, key, handlers, close: () => { held = []; } };
+  return { keys, shortcuts, mouse, held, key, handlers, docHandlers, winHandlers, get released() { return released; } };
 }
 
 describe('typed keys while the window switcher holds Alt', () => {
@@ -69,9 +74,27 @@ describe('typed keys while the window switcher holds Alt', () => {
     const r = rig(); r.key('keydown', { key: 'Escape', code: 'Escape' });
     expect(r.keys.map((k) => [k.key, k.down, k.modifiers])).toEqual([['Escape', true, ['Alt']], ['Escape', false, ['Alt']]]); expect(r.shortcuts).toEqual(['alt-tab-done']);
   });
-  it('a click on the picture lets go of Alt first', () => {
+  it('a click on the picture chooses the window (Alt is let go) and is not sent at all', () => {
     const r = rig(); r.handlers.get('pointerdown')!({ preventDefault() {}, pointerId: 1, button: 0, clientX: 5, clientY: 5 });
-    expect(r.shortcuts).toEqual(['alt-tab-done']);
+    r.handlers.get('pointerup')!({ preventDefault() {}, pointerId: 1, button: 0, clientX: 5, clientY: 5 });
+    expect(r.shortcuts).toEqual(['alt-tab-done']); expect(r.mouse).toEqual([]);
+  });
+  it('holding Enter to choose sends no Enter to the window chosen, and its key-up is swallowed too', () => {
+    const r = rig(); r.key('keydown', { key: 'Enter', code: 'Enter' });
+    r.held.length = 0; // Alt is let go: the switcher is closed
+    for (let i = 0; i < 3; i++) r.key('keydown', { key: 'Enter', code: 'Enter', repeat: true });
+    const up = r.key('keyup', { key: 'Enter', code: 'Enter' });
+    expect(r.keys).toHaveLength(0); expect(up.prevented).toBe(true);
+    r.key('keydown', { key: 'Enter', code: 'Enter' }); expect(r.keys.map((k) => [k.key, k.down])).toEqual([['Enter', true]]); // the next press is an ordinary Enter
+  });
+  it('the bar goes whenever Alt is let go: lost focus, a hidden tab, leaving the page', () => {
+    for (const [ev, target] of [['blur', 'canvas'], ['visibilitychange', 'document'], ['pagehide', 'window']] as const) {
+      let closed = 0; const r = rig({ onSwitcherClosed: () => { closed++; } });
+      if (target === 'canvas') r.handlers.get('blur')!({});
+      else if (target === 'document') { (globalThis as any).document = { visibilityState: 'hidden', addEventListener: () => {}, removeEventListener: () => {} }; r.docHandlers.get('visibilitychange')?.({}); }
+      else r.winHandlers.get('pagehide')?.({});
+      expect(closed, ev).toBe(1);
+    }
   });
 });
 
@@ -84,5 +107,35 @@ describe('Command on a Mac', () => {
     const r = rig({ commandAsWindows: () => true }, true); r.key('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true });
     expect(r.keys[0]).toMatchObject({ key: 'Meta', code: 'MetaLeft' }); r.key('keydown', { key: 'r', code: 'KeyR', metaKey: true });
     expect(r.keys[1]).toMatchObject({ key: 'r', modifiers: ['Meta'] });
+  });
+});
+
+describe('S1: a letter let go under Command is released whichever key Command is sent as', () => {
+  it('with Command sent as the Windows key, Cmd+R then letting go of Command frees R', () => {
+    const r = rig({ commandAsWindows: () => true }, true);
+    r.key('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }); r.key('keydown', { key: 'r', code: 'KeyR', metaKey: true });
+    r.key('keyup', { key: 'Meta', code: 'MetaLeft' }); // a Mac browser sends no key-up for R
+    expect(r.keys.filter((k) => !k.down).map((k) => k.code).sort()).toEqual(['KeyR', 'MetaLeft']);
+  });
+  it('with Command sent as Control (the default) it still does', () => {
+    const r = rig({}, true);
+    r.key('keydown', { key: 'Meta', code: 'MetaLeft', metaKey: true }); r.key('keydown', { key: 'c', code: 'KeyC', metaKey: true }); r.key('keyup', { key: 'Meta', code: 'MetaLeft' });
+    expect(r.keys.filter((k) => !k.down).map((k) => k.code).sort()).toEqual(['ControlLeft', 'KeyC']);
+  });
+});
+
+describe('S6: Ctrl held while the clipboard question is open', () => {
+  it('losing focus lets go at once, and the waiting paste key is never sent afterwards', async () => {
+    let finish!: () => void; const gate = new Promise<void>((x) => { finish = x; });
+    const handlers = new Map<string, (e: any) => void>(); const keys: any[] = []; let released = 0;
+    (globalThis as any).document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }; (globalThis as any).window = { addEventListener() {}, removeEventListener() {} };
+    const canvas = { addEventListener: (t: string, h: any) => handlers.set(t, h), removeEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }), focus() {}, tabIndex: 0 } as unknown as HTMLCanvasElement;
+    const session = { capabilities: { input: true, clipboard: true }, remoteSize: () => ({ width: 1, height: 1 }), sendMouse: () => true, sendKey: (k: any) => { keys.push(k); return true; }, releaseKeys() { released++; }, syncClipboard: async () => { await gate; return true; } } as unknown as Session;
+    attachCanvasInput(canvas, session, { macCommand: false });
+    const key = (type: string, k: any) => handlers.get(type)!({ code: 'KeyX', ctrlKey: true, altKey: false, metaKey: false, shiftKey: false, isComposing: false, getModifierState: () => false, preventDefault() {}, ...k });
+    key('keydown', { key: 'Control', code: 'ControlLeft' }); key('keydown', { key: 'v', code: 'KeyV' }); // the clipboard question opens
+    handlers.get('blur')!({}); expect(released).toBe(1); // let go now, not when the question is answered
+    finish(); await new Promise((r) => setTimeout(r, 20));
+    expect(keys.map((k) => k.key)).toEqual(['Control']); // the paste's V was dropped with it
   });
 });

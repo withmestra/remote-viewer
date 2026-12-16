@@ -73,9 +73,9 @@ export function specialKeyMessage(k: SpecialKey): hbb.IMessage[] {
 export type ShortcutId = 'ctrl-alt-del' | 'task-manager' | 'windows' | 'run' | 'explorer' | 'desktop' | 'settings' | 'alt-tab' | 'alt-f4' | 'lock';
 /** Steps of a window switcher that stays open: Alt is held until `alt-tab-done`. */
 export type SwitchStep = 'alt-tab-next' | 'alt-tab-prev' | 'alt-tab-done';
-export interface Shortcut { id: ShortcutId; label: string; keys: string; /** Can take the screen off air until someone signs in at it. */ caution?: boolean }
+export interface Shortcut { id: ShortcutId; label: string; keys: string; /** Can take the screen off air or close what it is showing: marked in the menu with a warning icon and said in words. */ caution?: boolean; risk?: string }
 export const SHORTCUTS: readonly Shortcut[] = [
-  { id: 'ctrl-alt-del', label: 'Security screen', keys: 'Ctrl+Alt+Del', caution: true },
+  { id: 'ctrl-alt-del', label: 'Security screen', keys: 'Ctrl+Alt+Del', caution: true, risk: 'can take the screen off air' },
   { id: 'task-manager', label: 'Task Manager', keys: 'Ctrl+Shift+Esc' },
   { id: 'windows', label: 'Start menu', keys: 'Windows' },
   { id: 'run', label: 'Run', keys: 'Win+R' },
@@ -83,8 +83,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'desktop', label: 'Show desktop', keys: 'Win+D' },
   { id: 'settings', label: 'Settings', keys: 'Win+I' },
   { id: 'alt-tab', label: 'Switch window', keys: 'Alt+Tab' },
-  { id: 'alt-f4', label: 'Close window', keys: 'Alt+F4' },
-  { id: 'lock', label: 'Lock', keys: 'Win+L', caution: true },
+  { id: 'alt-f4', label: 'Close window', keys: 'Alt+F4', caution: true, risk: 'can close what the screen is showing' },
+  { id: 'lock', label: 'Lock', keys: 'Win+L', caution: true, risk: 'can take the screen off air' },
 ];
 type Press = { key: string; mods: string[]; chr?: boolean };
 const SHORTCUT_PRESS: Partial<Record<ShortcutId | SwitchStep, Press>> = {

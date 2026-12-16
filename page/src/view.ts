@@ -26,25 +26,40 @@ const btn = (id: string, cls: string, label: string, on: () => void, ic?: string
   const b = h('button', { type: 'button', class: `button ${cls}`, 'data-act': id, ...extra }, ic ? icon(ic) : null, label); b.addEventListener('click', on); return b;
 };
 
-/** The Shortcuts button and its menu: ready-made keys for the screen, named by what they do with their keys beside them. */
-function shortcutsMenu(m: Model, a: Actions): HTMLElement {
-  const wrap = h('span', { class: 'sc-wrap' });
+const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || '');
+const canLockKeys = () => typeof navigator !== 'undefined' && typeof (navigator as Navigator & { keyboard?: { lock?: unknown } }).keyboard?.lock === 'function';
+/** The Shortcuts button that opens the menu (the same menu from the toolbar and from the full screen pill). */
+const shortcutsButton = (id: string, cls: string) => h('button', { type: 'button', class: `button ${cls}`, 'aria-label': 'Shortcuts', title: 'Shortcuts: ready-made keys for the screen', popovertarget: 'shortcuts', 'aria-haspopup': 'true', 'data-act': id }, icon('keyboard'), h('span', { class: 'hide-s' }, 'Shortcuts'));
+
+/**
+ * The Shortcuts menu: ready-made keys for the screen, named by what they do with their keys beside them. It lives beside the toolbar, not in it, so the toolbar's
+ * button and the full screen pill's button open the same menu. Risky items carry a warning icon and are said in words, so colour is not the only mark.
+ */
+function drawShortcutsMenu(m: Model, a: Actions, on: boolean) {
+  const host = $('sc-host'); const sig = on ? `${m.cmdWin}|${canLockKeys()}|${isMac()}` : '';
+  if (host.dataset.sig === sig) return;
+  host.dataset.sig = sig;
+  const had = host.querySelector('#shortcuts:popover-open') !== null;
+  if (!on) { host.replaceChildren(); return; }
   const pop = h('div', { id: 'shortcuts', popover: '', class: 'more sc', role: 'group', 'aria-label': 'Shortcuts' });
   for (const sc of SHORTCUTS) {
-    const b = h('button', { type: 'button', class: 'button quiet sm sc-item', 'data-act': `sc-${sc.id}`, ...(sc.caution ? { 'data-caution': 'true' } : {}) }, h('span', { class: 'sc-name' }, sc.label), h('kbd', { class: 'sc-keys' }, sc.keys));
+    const b = h('button', { type: 'button', class: 'button quiet sm sc-item', 'data-act': `sc-${sc.id}`, ...(sc.caution ? { 'data-caution': 'true' } : {}) }, h('span', { class: 'sc-name' }, sc.label),
+      ...(sc.caution ? [icon('alert', 'sc-warn'), h('span', { class: 'sr' }, ` (${sc.risk})`)] : []), h('kbd', { class: 'sc-keys' }, sc.keys));
     b.addEventListener('click', () => { pop.hidePopover?.(); a.shortcut(sc.id); }); pop.append(b);
   }
-  pop.append(h('p', { class: 'sc-note' }, 'Security screen and Lock can take the screen off air until someone signs in at it.'));
-  const lockable = typeof navigator !== 'undefined' && typeof (navigator as Navigator & { keyboard?: { lock?: unknown } }).keyboard?.lock === 'function';
-  pop.append(h('p', { class: 'sc-note', id: 'sc-browser' }, lockable ? 'Full screen sends typed Windows, Alt+Tab and Esc to the screen; hold Esc to leave.' : 'This browser keeps Windows, Alt+Tab and some other keys for itself when you type them: use this menu.'));
-  if (typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || '')) {
+  pop.append(h('p', { class: 'sc-note' }, 'Security screen and Lock can take the screen off air until someone signs in at it. Close window can close what the screen is showing.'));
+  const mac = isMac();
+  pop.append(h('p', { class: 'sc-note', id: 'sc-browser' }, !canLockKeys() ? 'This browser keeps Windows, Alt+Tab and some other keys for itself when you type them: use this menu.'
+    : mac && !m.cmdWin ? 'Full screen sends Esc to the screen; hold Esc to leave.' : 'Full screen sends typed Windows, Alt+Tab and Esc to the screen; hold Esc to leave.'));
+  if (mac) {
     const t = h('button', { type: 'button', class: 'button quiet sm sc-item', role: 'switch', 'aria-checked': String(!!m.cmdWin), 'data-act': 'sc-cmd' }, h('span', { class: 'sc-name' }, 'Command sends the Windows key'), h('kbd', { class: 'sc-keys' }, m.cmdWin ? 'On' : 'Off'));
     t.addEventListener('click', () => a.commandAsWindows(!m.cmdWin)); pop.append(t);
+    if (m.cmdWin) pop.append(h('p', { class: 'sc-note', id: 'sc-copy' }, 'Use Ctrl+C and Ctrl+V to copy and paste while this is on.'));
   }
   // Opened from the keyboard or the mouse, the first item takes the focus so Tab and Enter work at once; closing hands the keyboard back to the picture.
   pop.addEventListener('toggle', (e) => { const st = (e as Event & { newState?: string }).newState; if (st === 'open') pop.querySelector<HTMLElement>('.sc-item')?.focus(); else if (st === 'closed') queueMicrotask(a.menuClosed); });
-  const open = h('button', { type: 'button', class: 'button quiet sm', 'aria-label': 'Shortcuts', title: 'Shortcuts: ready-made keys for the screen', popovertarget: 'shortcuts', 'data-act': 'shortcuts' }, icon('keyboard'), h('span', { class: 'hide-s' }, 'Shortcuts'));
-  wrap.append(open, pop); return wrap;
+  host.replaceChildren(pop);
+  if (had) { try { pop.showPopover(); } catch { /* not showable now */ } } // the Command switch redraws the menu: it stays open
 }
 
 /** The window switcher bar: shown while Alt is held on the screen so Tab can step through windows. */
@@ -87,7 +102,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   if (cfg?.logo && !$('logo').getAttribute('src')) { $('logo').setAttribute('src', cfg.logo); if (cfg.logoDark) $('logo-dark').setAttribute('srcset', cfg.logoDark); $('logo-wrap').hidden = false; }
 
   if (v.bar === 'session') {
-    const sig = [v.mode, v.modePressed, v.keys, v.clipboard, v.quality, m.actual, m.cmdWin].join();
+    const sig = [v.mode, v.modePressed, v.keys, v.clipboard, v.quality, m.actual].join();
     const t = $('tools');
     if (t.dataset.sig !== sig) {
       const hadFocus = t.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
@@ -101,7 +116,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
         }
         t.append(seg);
       } else if (v.mode === 'viewing') t.append(h('span', { class: 'state' }, 'Viewing'));
-      if (v.keys) t.append(shortcutsMenu(m, a));
+      if (v.keys) t.append(shortcutsButton('shortcuts', 'quiet sm'));
       t.append(h('span', { class: 'grow' }));
       t.append(h('span', { class: 'v-q', 'data-q': v.quality, title: 'Link to the screen' }, h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', { class: 'lbl' }, v.quality === 'good' ? 'Good' : v.quality === 'slow' ? 'Slow' : 'No signal')));
       t.append(h('span', { class: 'v-time', id: 'timer', title: m.limit !== undefined ? 'Time connected, and the limit' : 'Time' })); setTimer($('timer'), v.timer);
@@ -118,15 +133,16 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   }
 
   drawSwitcher(m, a);
+  drawShortcutsMenu(m, a, v.keys);
   const pic = $('pic'); pic.hidden = v.picture === 'none';
   pic.classList.toggle('dim', v.picture === 'dim'); pic.classList.toggle('ctl', v.controlFrame);
   $('stage').dataset.size = m.actual ? 'actual' : 'fit';
 
   const pill = $('pill'); pill.hidden = !v.fullscreenPill;
-  if (v.fullscreenPill && pill.dataset.sig !== v.modePressed + v.mode) {
-    pill.dataset.sig = v.modePressed + v.mode;
+  if (v.fullscreenPill && pill.dataset.sig !== v.modePressed + v.mode + v.keys) {
+    pill.dataset.sig = v.modePressed + v.mode + v.keys;
     pill.replaceChildren(h('span', { class: 'state' }, v.mode === 'switch' && v.modePressed === 'control' ? 'Control' : 'Viewing'), h('span', { class: 'v-time', id: 'timer2' }, v.timer.split(' of ')[0]!),
-      btn('end', 'danger solid sm', 'End', a.end), btn('leave', 'secondary sm icon', '', a.fullscreen, 'x', { 'aria-label': 'Leave full screen' }));
+      ...(v.keys ? [shortcutsButton('shortcuts-fs', 'quiet sm')] : []), btn('end', 'danger solid sm', 'End', a.end), btn('leave', 'secondary sm icon', '', a.fullscreen, 'x', { 'aria-label': 'Leave full screen' }));
   }
 
   const t2 = document.getElementById('timer2'); if (t2) t2.textContent = v.timer.split(' of ')[0]!;

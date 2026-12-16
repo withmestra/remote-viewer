@@ -23,7 +23,9 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     // A click on the picture gives it the keyboard.
     try { canvas.focus({ preventScroll: true }); } catch { /* not focusable */ }
     try { canvas.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
-    if (switching()) { session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); } // a click chooses the window and lets go of Alt first
+    // A click while the switcher is open only chooses the window (Alt is let go) and is not sent: letting go of Alt closes the switcher on Windows, and a click sent
+    // before or after it could land on whatever is under the pointer. Neither order can be proved without a PC, so no click goes out.
+    if (switching()) { session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); return; }
     const p = at(e); if (!p) return;
     last = p; const b = name(e.button);
     if (session.sendMouse({ type: 'down', button: b, ...p })) held.set(b, p);
@@ -43,29 +45,35 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   // While a paste waits for the clipboard hand-off (the browser may prompt for permission), later key events queue
   // behind it, so the keys reach the screen in the order they were typed and no key is left held.
   let chain: Promise<void> | null = null;
+  // Bumped by every release: a paste still waiting for the clipboard question, and the keys queued behind it, are dropped instead of sent after their modifiers were let go.
+  let epoch = 0; const swallowed = new Set<string>();
   const queue = (task: () => unknown) => {
-    const p: Promise<void> = (chain ?? Promise.resolve()).then(task).then(() => {}, () => {});
+    const at0 = epoch;
+    const p: Promise<void> = (chain ?? Promise.resolve()).then(() => (at0 === epoch ? task() : undefined)).then(() => {}, () => {});
     chain = p; void p.then(() => { if (chain === p) chain = null; });
   };
   const onKey = (down: boolean) => (e: KeyboardEvent) => {
     if (e.isComposing) return; // IME text arrives as its own events
     const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
     const mac = macNow();
+    // A key that chose or cancelled the switcher is swallowed until it comes up: holding Enter must not send Enter to the window just chosen.
+    if (swallowed.has(e.code)) { e.preventDefault(); if (!down) swallowed.delete(e.code); return; }
     // While the window switcher holds Alt: Enter chooses, Escape cancels (and is sent), Tab and the arrows step; each carries the held Alt.
     if (switching() && (e.key === 'Enter' || e.key === 'Escape')) {
       e.preventDefault();
-      if (down) { if (e.key === 'Escape') { session.sendKey({ key: 'Escape', code: 'sc:Esc', down: true, modifiers: ['Alt'] }); session.sendKey({ key: 'Escape', code: 'sc:Esc', down: false, modifiers: ['Alt'] }); } session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); }
+      if (down && !e.repeat) { swallowed.add(e.code); if (e.key === 'Escape') { session.sendKey({ key: 'Escape', code: 'sc:Esc', down: true, modifiers: ['Alt'] }); session.sendKey({ key: 'Escape', code: 'sc:Esc', down: false, modifiers: ['Alt'] }); } session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); }
       return;
     }
     const paste = down && !altGraph && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v';
     const isMeta = e.key === 'Meta';
     const key = mac && isMeta ? 'Control' : e.key, code = mac && isMeta ? e.code.replace('Meta', 'Control') : e.code;
-    if (mac && !isMeta && e.metaKey) { if (down) underCommand.set(e.code, e); else underCommand.delete(e.code); }
+    // Whichever key Command is sent as, a browser on a Mac gives no key-up for a letter let go while Command is held.
+    if (isMac && !isMeta && e.metaKey) { if (down) underCommand.set(e.code, e); else underCommand.delete(e.code); }
     const send = () => {
       if (detached) return false;
       const ok = session.sendKey({ key, code, down, altGraph, modifiers: modsOf(e, altGraph) });
-      if (mac && isMeta && !down) for (const [c, ev] of underCommand) session.sendKey({ key: ev.key, code: c, down: false, altGraph: false, modifiers: [] });
-      if (mac && isMeta && !down) underCommand.clear();
+      if (isMac && isMeta && !down) for (const [c, ev] of underCommand) session.sendKey({ key: ev.key, code: c, down: false, altGraph: false, modifiers: [] });
+      if (isMac && isMeta && !down) underCommand.clear();
       return ok;
     };
     if (paste && session.capabilities.clipboard) {
@@ -77,9 +85,10 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     if (chain) { if (session.capabilities.input) e.preventDefault(); queue(send); return; }
     if (send()) e.preventDefault();
   };
-  const releaseAll = () => { releaseButtons(); underCommand.clear(); if (chain && !detached) queue(() => session.releaseKeys()); else session.releaseKeys(); };
+  // Everything is let go at once, also while a clipboard question is open (Ctrl must not stay down until it is answered), and the switcher closes with Alt.
+  const releaseAll = () => { const was = switching(); epoch++; releaseButtons(); underCommand.clear(); session.releaseKeys(); if (was) opts.onSwitcherClosed?.(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
-  const onPageHide = () => releaseAll();
+  const onPageHide = () => releaseAll(); // Firefox sends no blur or key-up when a page is reloaded or left with a key held; the page's own end-of-life events are the last chance
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);
   canvas.addEventListener('pointermove', onMove);
@@ -89,7 +98,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
     canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
     canvas.addEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
-    if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide);
+    if (typeof window !== 'undefined') { window.addEventListener('pagehide', onPageHide); window.addEventListener('beforeunload', onPageHide); }
   }
   return () => {
     detached = true; // a paste still waiting on the clipboard prompt must not send its key after this
@@ -97,7 +106,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
     canvas.removeEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
+    if (typeof window !== 'undefined') { window.removeEventListener('pagehide', onPageHide); window.removeEventListener('beforeunload', onPageHide); }
     releaseAll();
   };
 }

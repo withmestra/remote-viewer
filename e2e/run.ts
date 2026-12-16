@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The hosted page against a fake host, in real Chrome, with the real headers. Modes: shots (every state, 1280 and 390, light and dark, axe on each),
 // perf (page load to first frame), probe (what the page requests, and that no fragment survives).
-import { chromium, type Page } from 'playwright-core';
+import { chromium, firefox, webkit, type Page } from 'playwright-core';
 import { createServer, type Server } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
@@ -98,7 +98,7 @@ function frag(r: Rig, o: Record<string, string | number | undefined> & { ticketO
 }
 
 // ---- scenarios
-interface Scenario { name: string; wait: string; end?: string; hash?: (r: Rig) => string | null; setup?: (r: Rig) => void; init?: (p: Page) => Promise<void>; act?: (p: Page, r: Rig) => Promise<void>; configFails?: boolean; unsigned?: boolean; harness?: object; pump?: boolean; settle?: number }
+interface Scenario { size?: [number, number]; name: string; wait: string; end?: string; hash?: (r: Rig) => string | null; setup?: (r: Rig) => void; init?: (p: Page) => Promise<void>; act?: (p: Page, r: Rig) => Promise<void>; configFails?: boolean; unsigned?: boolean; harness?: object; pump?: boolean; settle?: number }
 const now = () => Math.floor(Date.now() / 1000);
 const live = (extra: Record<string, string | number | undefined> = {}) => (r: Rig) => frag(r, { mode: 'control', ends: now() + 3300, limit: 3600, idle: 600, ...extra });
 const waitFrame = (p: Page) => p.waitForFunction(() => performance.getEntriesByName('first-frame').length > 0, null, { timeout: 20000 });
@@ -142,6 +142,8 @@ const S: Scenario[] = [
   { name: 'err-browser', wait: 'err-browser', hash: (r) => frag(r, { mode: 'view' }), init: (p) => p.addInitScript(() => { delete (window as any).VideoDecoder; }) },
   { name: 'err-config', wait: 'err-config', configFails: true, hash: (r) => frag(r, { mode: 'view' }) },
   { name: 'shortcuts-open', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.waitForSelector('#shortcuts:popover-open'); } },
+  { name: 'shortcuts-short', wait: 'control-hint', size: [844, 390], hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.waitForSelector('#shortcuts:popover-open'); } },
+  { name: 'shortcuts-fs', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=fs]'); await p.waitForSelector('[data-act=shortcuts-fs]'); await p.click('[data-act=shortcuts-fs]'); await p.waitForSelector('#shortcuts:popover-open'); } },
   { name: 'switcher', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.waitForSelector('#switcher:not([hidden])'); } },
   { name: 'more-open', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); } },
   { name: 'actual-size', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.click('[data-act=size]'); await p.waitForFunction(() => document.getElementById('stage')!.dataset.size === 'actual'); } },
@@ -158,7 +160,7 @@ async function runShot(browser: import('playwright-core').Browser, sc: Scenario,
   const r = await rig({ unsigned: sc.unsigned, configFails: sc.configFails, dist: sc.harness ? '.scratch/harness-dist' : undefined, pump: sc.pump });
   try {
     sc.setup?.(r);
-    const ctx = await browser.newContext({ viewport: { width: w, height: w > 600 ? 800 : 780 }, colorScheme: theme, reducedMotion: 'reduce', permissions: [] });
+    const ctx = await browser.newContext({ viewport: sc.size ? { width: sc.size[0], height: sc.size[1] } : { width: w, height: w > 600 ? 800 : 780 }, colorScheme: theme, reducedMotion: 'reduce', permissions: [] });
     const p = await ctx.newPage(); await sc.init?.(p);
     const errors: string[] = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     const url = sc.harness ? `${r.base}?m=${encodeURIComponent(JSON.stringify(sc.harness))}` : r.base + (sc.hash ? (() => { const h = sc.hash!(r); return h === null ? '' : `#${h}`; })() : '');
@@ -168,7 +170,7 @@ async function runShot(browser: import('playwright-core').Browser, sc: Scenario,
     if (sc.end) await p.waitForFunction((x) => document.getElementById('root')!.dataset.state === x, sc.end, { timeout: 20000 });
     await p.waitForTimeout(sc.settle ?? 350);
     const got = await state(p);
-    await p.screenshot({ path: `${OUT}/viewer--${sc.name}--${w}-${theme}.png` });
+    await p.screenshot({ path: `${OUT}/viewer--${sc.name}--${sc.size ? sc.size.join('x') : w}-${theme}.png` });
     if (axeSrc) {
       await p.evaluate(axeSrc);
       const res = await p.evaluate(() => (window as any).axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] })) as any;
@@ -181,7 +183,8 @@ async function runShot(browser: import('playwright-core').Browser, sc: Scenario,
   } finally { await r.close(); }
 }
 
-const browser = await chromium.launch({ channel: process.env.RD_CHANNEL ?? 'chrome', headless: true });
+const ENGINE = process.env.ENGINE ?? 'chrome';
+const browser = ENGINE === 'firefox' ? await firefox.launch({ headless: true }) : ENGINE === 'webkit' ? await webkit.launch({ headless: true }) : await chromium.launch({ channel: process.env.RD_CHANNEL ?? 'chrome', headless: true });
 if (MODE === 'shots') {
   // the harness dist: the page's files with the harness bundle in place of viewer.js
   mkdirSync('.scratch/harness-dist', { recursive: true });
@@ -190,7 +193,7 @@ if (MODE === 'shots') {
   const only = process.env.ONLY?.split(','); const findings: string[] = []; const done: string[] = [];
   const list = S.filter((s) => !only || only.includes(s.name));
   for (const w of [1280, 390]) for (const theme of ['light', 'dark'] as const) {
-    await Promise.all(list.map(async (sc) => { try { const got = await runShot(browser, sc, w, theme, findings); done.push(`${sc.name} ${w} ${theme} -> ${got}`); } catch (e) { findings.push(`${sc.name} ${w} ${theme}: FAILED ${(e as Error).message.split('\n')[0]}`); } }));
+    await Promise.all(list.filter((sc) => !sc.size || w === 1280).map(async (sc) => { try { const got = await runShot(browser, sc, w, theme, findings); done.push(`${sc.name} ${w} ${theme} -> ${got}`); } catch (e) { findings.push(`${sc.name} ${w} ${theme}: FAILED ${(e as Error).message.split('\n')[0]}`); } }));
   }
   console.log(`${done.length} screenshots in ${OUT}`);
   console.log(findings.length ? `findings (${findings.length}):\n${[...new Set(findings)].join('\n')}` : `axe WCAG 2.2 AA (${axeRuns} runs, ${axePasses} rule passes): no violations; no page errors`);
@@ -459,6 +462,42 @@ if (MODE === 'shots') {
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `view shortcuts threw: ${(e as Error).message.split('\n')[0]}`); }
 
+  // S4/item 6/S3: the menu scrolls in short windows, is reachable in full screen, and the switcher bar goes when the connection drops.
+  try {
+    for (const [w, h, zoom] of [[844, 390, 1], [1280, 800, 2], [390, 600, 1]] as const) {
+      const r = await rig(); const ctx = await browser.newContext({ viewport: { width: Math.round(w / zoom), height: Math.round(h / zoom) } }); ctx.setDefaultTimeout(6000); const p = await ctx.newPage();
+      await p.goto(`${r.base}#${frag(r, { mode: 'control', idle: 600 })}`); await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.waitForSelector('#shortcuts:popover-open');
+      const m = await p.evaluate(() => { const e = document.getElementById('shortcuts')!; const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, vh: innerHeight, scrolls: e.scrollHeight > e.clientHeight, oy: getComputedStyle(e).overflowY }; });
+      ok(m.bottom <= m.vh + 0.5 && m.top >= 0 && (m.oy === 'auto' || !m.scrolls), `S4 menu at ${w}x${h} (zoom ${zoom}): inside the window (bottom ${Math.round(m.bottom)} of ${m.vh}), scrolls when it must`);
+      await p.locator('#shortcuts [data-act=sc-lock]').scrollIntoViewIfNeeded(); const lk = await p.locator('#shortcuts [data-act=sc-lock]').boundingBox();
+      ok(!!lk && lk.y >= 0 && lk.y + lk.height <= m.vh + 1, `S4 Lock can be reached by scrolling at ${w}x${h} (zoom ${zoom})`);
+      await ctx.close(); await r.close();
+    }
+  } catch (e) { ok(false, `S4 threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    await p.click('[data-act=fs]'); await p.waitForSelector('[data-act=shortcuts-fs]'); await p.click('[data-act=shortcuts-fs]'); await p.waitForSelector('#shortcuts:popover-open');
+    const box = await p.evaluate(() => { const b = document.getElementById('shortcuts')!.getBoundingClientRect(), s = document.getElementById('screen')!.getBoundingClientRect(); return { menuTop: b.top, picBottom: s.bottom, picTop: s.top, picW: s.width, vw: innerWidth, menuL: b.left, menuR: b.right }; });
+    ok(box.menuL >= 0 && box.menuR <= box.vw, 'Full screen: the Shortcuts menu opens from the pill and is inside the window');
+    await p.click('#shortcuts [data-act=sc-run]'); await p.waitForTimeout(150);
+    ok(await p.evaluate(() => document.activeElement?.id === 'screen'), 'Full screen: after a shortcut the picture has the keyboard');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `Full screen menu threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.waitForSelector('#switcher:not([hidden])');
+    await p.evaluate(() => (document.getElementById('screen') as HTMLElement).blur()); await p.waitForTimeout(120);
+    ok(await p.locator('#switcher:not([hidden])').count() === 0, 'S3 losing focus closes the switcher bar (Alt is let go)');
+    await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.waitForSelector('#switcher:not([hidden])');
+    await p.click('[data-act=shortcuts]'); await p.waitForTimeout(150);
+    ok(await p.locator('#switcher:not([hidden])').count() === 0, 'S3 opening the Shortcuts menu closes the switcher bar');
+    await p.keyboard.press('Escape'); await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.waitForSelector('#switcher:not([hidden])');
+    for (const s of [...r.host.sockets]) (s as any).terminate();
+    await p.waitForFunction(() => !!document.querySelector('[data-state^=err], [data-state=reconnecting], #root[data-state*=lost]') || document.getElementById('switcher')!.hidden, null, { timeout: 8000 }).catch(() => {});
+    await p.waitForTimeout(400);
+    ok(await p.locator('#switcher:not([hidden])').count() === 0, 'S3 a dropped connection removes the switcher bar');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `S3 threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
   // Keyboard only: the Shortcuts menu opens from the keyboard, items are reached by Tab and run by Enter, Escape closes it and the picture has the keyboard again.
   try {
     const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');

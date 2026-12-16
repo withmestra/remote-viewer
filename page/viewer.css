@@ -109,11 +109,15 @@ dl.lic { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14p
 .sc-wrap { display: inline-flex; }
 .sc { width: min(360px, calc(100vw - 20px)); }
 .sc .sc-item { justify-content: space-between; gap: 16px; width: 100%; }
-.sc-name { text-align: left; }
+.sc-name { text-align: left; margin-right: auto; }
+.sc-warn { width: 16px; height: 16px; flex: none; color: var(--rv-warn); }
+/* The menu scrolls when the window is short (a phone on its side, a zoomed window): it never runs off the bottom. */
+.sc { max-height: calc(100dvh - 76px); overflow-y: auto; overscroll-behavior: contain; }
+.v[data-fs] .sc { inset: 62px auto auto 50%; transform: translateX(-50%); max-height: calc(100dvh - 74px); }
 .sc-keys { font: 600 12px/1 var(--rv-mono, ui-monospace, monospace); color: var(--rv-muted); background: transparent; padding: 0; white-space: nowrap; }
 .sc-note { margin: 4px 6px 0; font-size: 12px; line-height: 1.4; color: var(--rv-muted); max-width: 36ch; }
 /* The window switcher: shown while Alt is held on the screen. */
 .v-sw { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); padding: 8px 10px; border: 1px solid var(--rv-line); border-radius: 12px; background: var(--rv-card); color: var(--rv-ink); box-shadow: var(--rv-shadow); font-size: 13px; }
 .v-sw[hidden] { display: none; }
 .show-s { display: none !important; }
-@media (max-width: 759px) { .show-s { display: inline-flex !important; } .more { inset: 110px 10px auto auto; } .sc { inset: 110px 10px auto 10px; width: auto; } }
+@media (max-width: 759px) { .show-s { display: inline-flex !important; } .more { inset: 110px 10px auto auto; } .sc { inset: 110px 10px auto 10px; width: auto; max-height: calc(100dvh - 122px); } .v[data-fs] .sc { inset: 62px 10px auto 10px; transform: none; max-height: calc(100dvh - 74px); } }

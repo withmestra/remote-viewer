@@ -28,8 +28,10 @@ let timer = 0;
 let generation = 0;
 const words = () => ({ product: cfg?.product ?? 'Remote', operator: cfg?.operator ?? 'the service' });
 const render = () => draw(describe(m, words()), m, cfg, actions);
-const fail = (why: Failure, code?: string) => { m.phase = 'failed'; m.failure = why; m.at = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); if (code) m.code = code; render(); };
-const finish = (e: Ending) => { if (m.phase === 'ended') return; detachInput?.(); detachInput = null; m.switching = false; kbd()?.unlock?.(); pendingEnding = e; m.ending = e; m.phase = 'ended'; m.summary = `${m.mode === 'control' && !m.viewOnly ? 'Control' : 'View'} · ${lengthText(m.elapsed)} · recorded in your history`; m.endConfirm = false; m.fullscreen = false; if (document.fullscreenElement) void document.exitFullscreen(); session?.disconnect(); render(); };
+/** Whatever ends or fails a session: the switcher bar goes, Keyboard Lock is let go and full screen is left (the card must be seen, and the browser's keys are the person's again). */
+const letGoOfBrowser = () => { m.switching = false; kbd()?.unlock?.(); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}); };
+const fail = (why: Failure, code?: string) => { letGoOfBrowser(); m.phase = 'failed'; m.failure = why; m.at = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); if (code) m.code = code; render(); };
+const finish = (e: Ending) => { if (m.phase === 'ended') return; detachInput?.(); detachInput = null; letGoOfBrowser(); pendingEnding = e; m.ending = e; m.phase = 'ended'; m.summary = `${m.mode === 'control' && !m.viewOnly ? 'Control' : 'View'} · ${lengthText(m.elapsed)} · recorded in your history`; m.endConfirm = false; m.fullscreen = false; if (document.fullscreenElement) void document.exitFullscreen(); session?.disconnect(); render(); };
 
 const actions: Actions = {
   end() { m.endConfirm = true; render(); },
@@ -57,7 +59,7 @@ const actions: Actions = {
   stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); refocus(); },
   licences(open) { m.licences = open; render(); if (!open) { if (detachInput) refocus(); else document.getElementById('open-lic')?.focus(); } },
   // The More menu closed (Escape or a click away): focus was handed back to its button or nowhere, so the picture takes it, unless the person moved on to another control.
-  menuClosed() { const a = document.activeElement; if (!a || a === document.body || ['more', 'shortcuts'].includes((a as HTMLElement).dataset?.act ?? '')) refocus(); },
+  menuClosed() { const a = document.activeElement; if (!a || a === document.body || ['more', 'shortcuts', 'shortcuts-fs'].includes((a as HTMLElement).dataset?.act ?? '')) refocus(); },
   back() { window.close(); setTimeout(() => { const c = document.querySelector('[data-act=back]'); if (c) c.textContent = 'You can close this tab'; }, 300); },
 };
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
