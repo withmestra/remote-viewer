@@ -56,11 +56,11 @@ const offeredFor = (names: string[]): CodecSupport['supported'] => names.map((co
   return { codec: codec as 'h264' | 'vp9' | 'av1', codecString, hardwareAcceleration: 'no-preference' };
 });
 const offered: CodecSupport = { supported: offeredFor(codecs ?? ['vp9']) };
-interface Raw extends HandshakeResult { frames: number; got: Got[]; codecs_seen: Set<string>; cursor: { t: number; x: number; y: number }[]; closed: { t: number; reason: string } | null; login: number }
+interface Raw extends HandshakeResult { frames: number; got: Got[]; codecs_seen: Set<string>; cursor: { t: number; x: number; y: number }[]; shapes: number; closed: { t: number; reason: string } | null; login: number }
 async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket', hostKey = base.hostKey, codecsOffered = offered): Promise<Raw> {
   // mode 'control': the login does not ask the host to ignore input, so only the ticket can stop it.
   const r = await handshake({ ...base, hostKey, credential, credentialKind: kind, mode: 'control', codecs: Promise.resolve(codecsOffered), fps: 30, mark: () => {} }) as Raw;
-  Object.assign(r, { frames: 0, got: [], codecs_seen: new Set(), cursor: [], closed: null, login: Date.now() });
+  Object.assign(r, { frames: 0, got: [], codecs_seen: new Set(), cursor: [], shapes: 0, closed: null, login: Date.now() });
   r.stream.onFrame = (b) => {
     const m = decodeMessage(b);
     if (m.video_frame) {
@@ -71,6 +71,7 @@ async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket', h
       r.stream.send(encodeMessage({ misc: { video_received: true } })); }
     else if (m.test_delay) r.stream.send(encodeMessage({ test_delay: { time: m.test_delay.time } }));
     else if (m.cursor_position) r.cursor.push({ t: Date.now(), x: m.cursor_position.x ?? 0, y: m.cursor_position.y ?? 0 });
+    else if (m.cursor_data || m.cursor_id) r.shapes++;
     else if (m.misc?.close_reason) r.closed ??= { t: Date.now(), reason: m.misc.close_reason };
   };
   r.stream.onClose = (e) => { r.closed ??= { t: Date.now(), reason: e.message }; };
@@ -194,7 +195,7 @@ const commands: Record<string, () => Promise<unknown>> = {
     console.log(JSON.stringify({ session, login: r.login }));
     const until = Date.now() + Number(arg ?? '60') * 1000;
     while (!r.closed && Date.now() < until) await sleep(10);
-    const res = { session, codec: seen(r), frames: r.frames, closed: r.closed, screen: size(r), mbits: mbits(r.got, r.login, r.closed?.t ?? Date.now()) }; r.stream.close(); return res;
+    const res = { session, codec: seen(r), frames: r.frames, pointerShapes: r.shapes, closed: r.closed, screen: size(r), mbits: mbits(r.got, r.login, r.closed?.t ?? Date.now()) }; r.stream.close(); return res;
   },
   /** One login attempt with a good ticket. */
   try: () => attempt('good ticket', mint()),
