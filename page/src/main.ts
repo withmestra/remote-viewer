@@ -29,7 +29,7 @@ let generation = 0;
 const words = () => ({ product: cfg?.product ?? 'Remote', operator: cfg?.operator ?? 'the service' });
 const render = () => draw(describe(m, words()), m, cfg, actions);
 const fail = (why: Failure, code?: string) => { m.phase = 'failed'; m.failure = why; m.at = new Date().toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); if (code) m.code = code; render(); };
-const finish = (e: Ending) => { if (m.phase === 'ended') return; detachInput?.(); detachInput = null; pendingEnding = e; m.ending = e; m.phase = 'ended'; m.summary = `${m.mode === 'control' && !m.viewOnly ? 'Control' : 'View'} · ${lengthText(m.elapsed)} · recorded in your history`; m.endConfirm = false; m.fullscreen = false; if (document.fullscreenElement) void document.exitFullscreen(); session?.disconnect(); render(); };
+const finish = (e: Ending) => { if (m.phase === 'ended') return; detachInput?.(); detachInput = null; m.switching = false; kbd()?.unlock?.(); pendingEnding = e; m.ending = e; m.phase = 'ended'; m.summary = `${m.mode === 'control' && !m.viewOnly ? 'Control' : 'View'} · ${lengthText(m.elapsed)} · recorded in your history`; m.endConfirm = false; m.fullscreen = false; if (document.fullscreenElement) void document.exitFullscreen(); session?.disconnect(); render(); };
 
 const actions: Actions = {
   end() { m.endConfirm = true; render(); },
@@ -40,10 +40,16 @@ const actions: Actions = {
     if (!session?.capabilities.input) return;
     m.letGo = k === 'view';
     // Input is detached first (held keys and buttons are released while the screen still listens), then the screen is told to ignore input.
-    if (m.letGo) { detachInput?.(); detachInput = null; session.setLetGo(true); } else { session.setLetGo(false); if (!detachInput) { detachInput = attachCanvasInput(canvas, session); m.hint = true; } }
+    if (m.letGo) { detachInput?.(); detachInput = null; m.switching = false; kbd()?.unlock?.(); session.setLetGo(true); } else { session.setLetGo(false); if (!detachInput) { detachInput = attachCanvasInput(canvas, session, inputOpts); m.hint = true; } }
     render(); if (!m.letGo) refocus();
   },
-  key(k) { session?.sendSpecialKey(k); refocus(); },
+  shortcut(id) {
+    const ok = session?.sendShortcut(id) ?? false;
+    // Switch window leaves Alt held on the screen: the switcher bar shows until it is let go (Choose, Enter, Esc, a click, or the session ending).
+    m.switching = ok && (session?.switcherHeld().includes('Alt') ?? false);
+    render(); refocus();
+  },
+  commandAsWindows(on) { m.cmdWin = on; render(); refocus(); },
   clipboard() { void session?.syncClipboard(); refocus(); },
   fullscreen() { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); refocus(); },
   size() { m.actual = !m.actual; render(); refocus(); },
@@ -51,10 +57,11 @@ const actions: Actions = {
   stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); refocus(); },
   licences(open) { m.licences = open; render(); if (!open) { if (detachInput) refocus(); else document.getElementById('open-lic')?.focus(); } },
   // The More menu closed (Escape or a click away): focus was handed back to its button or nowhere, so the picture takes it, unless the person moved on to another control.
-  menuClosed() { const a = document.activeElement; if (!a || a === document.body || (a as HTMLElement).dataset?.act === 'more') refocus(); },
+  menuClosed() { const a = document.activeElement; if (!a || a === document.body || ['more', 'shortcuts'].includes((a as HTMLElement).dataset?.act ?? '')) refocus(); },
   back() { window.close(); setTimeout(() => { const c = document.querySelector('[data-act=back]'); if (c) c.textContent = 'You can close this tab'; }, 300); },
 };
 const canvas = document.getElementById('screen') as HTMLCanvasElement;
+const inputOpts = { commandAsWindows: () => !!m.cmdWin, onSwitcherClosed: () => { m.switching = false; render(); } };
 /** After a toolbar button the keyboard goes back to the picture, so the next key reaches the screen. */
 const refocus = () => { if (detachInput) canvas.focus({ preventScroll: true }); };
 let abort = new AbortController();
@@ -67,7 +74,12 @@ document.getElementById('pic')!.addEventListener('keydown', (e) => {
   if (t - lastEsc < 700) { e.stopPropagation(); e.preventDefault(); document.getElementById('end')?.focus(); lastEsc = 0; } else lastEsc = t;
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.licences) actions.licences(false); else if (e.key === 'Escape' && m.endConfirm) actions.keepGoing(); });
-document.addEventListener('fullscreenchange', () => { m.fullscreen = document.fullscreenElement !== null; render(); if (detachInput) refocus(); else if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
+// Typed Windows, Alt+Tab, Esc and the rest go to the screen while the page is full screen and in control, where the browser has Keyboard Lock (Chrome and Edge).
+// Anything else (Safari, Firefox) keeps them: the Shortcuts menu sends them instead. Let go when full screen ends, input is handed back or the session ends.
+type KeyboardLock = { lock?: (codes?: string[]) => Promise<void>; unlock?: () => void };
+const kbd = () => (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+const syncKeyLock = () => { if (document.fullscreenElement && detachInput) void kbd()?.lock?.()?.catch(() => {}); else kbd()?.unlock?.(); };
+document.addEventListener('fullscreenchange', () => { syncKeyLock(); m.fullscreen = document.fullscreenElement !== null; render(); if (detachInput) refocus(); else if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
 // Idle is the page's to apply in View (the screen cannot tell whether anyone is watching) and in Control: only this tab's own mouse, key, touch and wheel count; traffic from the screen never does.
 // A hidden tab gets no such events, so it counts as idle; coming back runs the check at once, because a hidden tab's timers are slowed.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
@@ -180,7 +192,7 @@ async function start(text: string, first: boolean) {
   setHost(typeof pi.version === 'string' ? cleanText(pi.version, 40) : '', hostCommitFrom(pi.platform_additions as string));
   m.screenName = typeof pi.hostname === 'string' && pi.hostname ? cleanText(pi.hostname, 40) : undefined;
   render();
-  if (session.capabilities.input) detachInput = attachCanvasInput(canvas, session);
+  if (session.capabilities.input) detachInput = attachCanvasInput(canvas, session, inputOpts);
   void session.closed.then((err) => {
     if (!mine()) return;
     window.clearInterval(timer);

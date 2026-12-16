@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { FakeHost } from '../test/fakeHost.js';
+import { hbb } from '../src/proto.js';
 import { makeTicket } from '../test/ticketHelper.js';
 import { SIGN_PUBLIC, signDetails } from '../test/page/vectors.js';
 import { ticketHash } from '../page/src/signed.js';
@@ -140,6 +141,8 @@ const S: Scenario[] = [
   { name: 'err-relay', wait: 'err-relay', hash: (r) => frag(r, { mode: 'view', relay: 'wss://evil.example/ws/relay' }) },
   { name: 'err-browser', wait: 'err-browser', hash: (r) => frag(r, { mode: 'view' }), init: (p) => p.addInitScript(() => { delete (window as any).VideoDecoder; }) },
   { name: 'err-config', wait: 'err-config', configFails: true, hash: (r) => frag(r, { mode: 'view' }) },
+  { name: 'shortcuts-open', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.waitForSelector('#shortcuts:popover-open'); } },
+  { name: 'switcher', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.waitForSelector('#switcher:not([hidden])'); } },
   { name: 'more-open', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); } },
   { name: 'actual-size', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.click('[data-act=size]'); await p.waitForFunction(() => document.getElementById('stage')!.dataset.size === 'actual'); } },
   { name: 'reconnecting', wait: 'reconnecting', harness: { phase: 'live', mode: 'control', name: 'Kingsway L1 lobby landscape', org: 'Harbour & Vine Outdoor', elapsed: 252, limit: 3600, reconnecting: { attempt: 2, of: 5, left: 24 } } },
@@ -254,7 +257,7 @@ if (MODE === 'shots') {
   const fails: string[] = []; const ok = (c: boolean, msg: string) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${msg}`); if (!c) fails.push(msg); };
   const stateOf = (p: Page) => p.evaluate(() => document.getElementById('root')!.dataset.state);
   const waitState = (p: Page, s: string, timeout = 8000) => p.waitForFunction((x) => document.getElementById('root')!.dataset.state === x, s, { timeout });
-  const open = async (r: Rig, hash: string, w = 1280) => { const ctx = await browser.newContext({ viewport: { width: w, height: 800 } }); ctx.setDefaultTimeout(6000); const p = await ctx.newPage(); await p.goto(`${r.base}#${hash}`); return { ctx, p }; };
+  const open = async (r: Rig, hash: string, w = 1280, init?: (pg: Page) => unknown) => { const ctx = await browser.newContext({ viewport: { width: w, height: 800 } }); ctx.setDefaultTimeout(6000); const p = await ctx.newPage(); if (init) await init(p); await p.goto(`${r.base}#${hash}`); return { ctx, p }; };
   const keyEvents = (r: Rig) => r.host.received.filter((m: any) => m.key_event).length;
   const typeAndCount = async (p: Page, r: Rig) => { const before = keyEvents(r); await p.keyboard.type('a'); await p.waitForTimeout(150); return keyEvents(r) - before; };
   const buttons = (r: Rig) => r.host.received.map((m: any) => m.mouse_event).filter((e: any) => e && (e.mask & 7) !== 0 && (e.mask & 7) !== 3).map((e: any) => ((e.mask & 7) === 1 ? 'down' : 'up'));
@@ -283,7 +286,7 @@ if (MODE === 'shots') {
     await p.click('[data-act=got-it]');
     await p.locator('#screen').click(); ok(await typeAndCount(p, r) >= 2, 'C2 click the picture, type: the keys reach the screen');
     await p.click('[data-m=view]'); await p.click('[data-m=control]'); ok(await typeAndCount(p, r) >= 2, 'C2 after View then Control: typing works without clicking the picture');
-    await p.click('[data-act=ctrl-alt-del].hide-s, [data-act=ctrl-alt-del]'); ok(await typeAndCount(p, r) >= 2, 'C2 after Ctrl+Alt+Del: typing works');
+    await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-ctrl-alt-del]'); ok(await typeAndCount(p, r) >= 2, 'C2 after Ctrl+Alt+Del: typing works');
     await p.click('[data-act=fs]'); await p.waitForFunction(() => document.getElementById('root')!.hasAttribute('data-fs')); ok(await typeAndCount(p, r) >= 2, 'C2 after full screen: typing works');
     await p.keyboard.press('Escape'); await p.evaluate(() => document.exitFullscreen()); await p.waitForTimeout(300);
     await p.locator('#screen').click(); ok(await typeAndCount(p, r) >= 2, 'C2 after leaving full screen and clicking the picture: typing works');
@@ -405,8 +408,8 @@ if (MODE === 'shots') {
     await p.waitForSelector('[data-act=stay]', { timeout: 6000 }).catch(() => {});
     if (await p.locator('[data-act=stay]').count()) { await p.click('[data-act=stay]'); await check('Stay connected'); } else ok(false, 'C2 the idle warning never showed');
     const openMore = async () => { if (!(await p.locator('#more:popover-open').count())) await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); };
-    for (const act of ['alt-tab'] as const) { await openMore(); await p.click(`#more [data-act=${act}]`); await check(act); }
-    await p.click('[data-act=ctrl-alt-del]:visible'); await check('Ctrl+Alt+Del');
+    for (const act of ['task-manager', 'run', 'explorer', 'desktop', 'settings', 'alt-f4', 'lock', 'windows', 'ctrl-alt-del'] as const) { await p.click('[data-act=shortcuts]'); await p.click(`#shortcuts [data-act=sc-${act}]`); await check(`shortcut ${act}`); }
+    await p.click('[data-act=shortcuts]'); await p.click('#shortcuts [data-act=sc-alt-tab]'); await p.click('[data-act=sw-done]'); await check('Switch window, Choose');
     await openMore(); await p.click('#more [data-act=size]'); await check('Actual size'); await openMore(); await p.click('#more [data-act=size]'); await check('Fit to window');
     await openMore(); await p.keyboard.press('Escape'); await check('closing the More menu with Escape');
     await openMore(); await p.mouse.click(600, 400); await check('closing the More menu with a click away');
@@ -418,6 +421,83 @@ if (MODE === 'shots') {
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `C2 every button threw: ${(e as Error).message.split('\n')[0]}`); }
 
+  // Shortcuts: every item sends the keys it names, every key it presses is released, the switcher steps and lets go, and View has no menu.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    const events = () => r.host.received.map((m: any) => m.key_event).filter(Boolean) as any[];
+    const CK = (n: string) => (hbb.ControlKey as any)[n];
+    const run = async (id: string) => { const from = events().length; await p.click('[data-act=shortcuts]'); await p.click(`#shortcuts [data-act=sc-${id}]`); await p.waitForTimeout(120); return events().slice(from); };
+    const balanced = (evs: any[]) => { const d = new Map<string, number>(); for (const e of evs) { const k = `${e.control_key ?? ''}/${e.chr ?? ''}`; d.set(k, (d.get(k) ?? 0) + (e.down ? 1 : -1)); } return [...d.values()].every((v) => v === 0); };
+    const want: Record<string, { key: string; mods: string[] }> = { 'task-manager': { key: 'Escape', mods: ['Control', 'Shift'] }, run: { key: 'chr:r', mods: ['Meta'] }, explorer: { key: 'chr:e', mods: ['Meta'] }, desktop: { key: 'chr:d', mods: ['Meta'] }, settings: { key: 'chr:i', mods: ['Meta'] }, lock: { key: 'chr:l', mods: ['Meta'] }, 'alt-f4': { key: 'F4', mods: ['Alt'] } };
+    for (const [id, w] of Object.entries(want)) {
+      const evs = await run(id); const main = evs.find((e: any) => e.down && (w.key.startsWith('chr:') ? e.chr === w.key.charCodeAt(4) : e.control_key === CK(w.key)));
+      ok(!!main && w.mods.every((m) => main.modifiers.includes(CK(m))) && balanced(evs) && evs.every((e: any) => e.control_key !== CK('LockScreen')), `shortcut ${id}: the keys it names are sent with their modifiers, every key released, never the lock-screen key`);
+    }
+    const win = await run('windows'); ok(win.length === 2 && win[0].control_key === CK('Meta') && win[0].down && !win[1].down, 'shortcut Start menu: Windows key down and up');
+    const cad = await run('ctrl-alt-del'); ok(cad.length === 1 && cad[0].control_key === CK('CtrlAltDel'), 'shortcut Ctrl+Alt+Del: the host\'s own key');
+    const a1 = await run('alt-tab'); ok(await p.locator('#switcher:not([hidden])').count() === 1 && a1.some((e: any) => e.control_key === CK('Alt') && e.down) && !a1.some((e: any) => e.control_key === CK('Alt') && !e.down), 'Switch window: Alt stays down and the switcher shows');
+    const from = events().length; await p.click('[data-act=sw-next]'); await p.click('[data-act=sw-next]'); await p.click('[data-act=sw-prev]'); await p.waitForTimeout(120);
+    const steps = events().slice(from); ok(steps.filter((e: any) => e.control_key === CK('Tab') && e.down).length === 3, 'Switch window: Next, Next, Previous step three times');
+    ok(steps.filter((e: any) => e.control_key === CK('Tab') && e.down).every((e: any) => e.modifiers.includes(CK('Alt'))), 'Switch window: every step carries the held Alt');
+    await p.keyboard.press('Tab'); await p.waitForTimeout(100); const tabKey = events().at(-2); ok(tabKey?.control_key === CK('Tab') && tabKey.modifiers.includes(CK('Alt')), 'Switch window: a typed Tab steps with Alt held');
+    const f2 = events().length; await p.keyboard.press('Enter'); await p.waitForTimeout(120); const fin = events().slice(f2);
+    if (fin.length !== 1) console.log('DBG fin', JSON.stringify(fin.map((e: any) => [e.control_key, e.chr, e.down, e.modifiers])));
+    ok(fin.length === 1 && fin[0].control_key === CK('Alt') && !fin[0].down && await p.locator('#switcher:not([hidden])').count() === 0, 'Switch window: Enter lets go of Alt (and is not sent) and the switcher closes');
+    await run('alt-tab'); const f3 = events().length; await p.keyboard.press('Escape'); await p.waitForTimeout(120); const esc = events().slice(f3);
+    ok(esc.some((e: any) => e.control_key === CK('Escape') && e.down) && esc.at(-1).control_key === CK('Alt') && !esc.at(-1).down, 'Switch window: Esc cancels, is sent, and lets go of Alt');
+    await run('alt-tab'); const f4 = events().length; await p.locator('#screen').click(); await p.waitForTimeout(120);
+    ok(events().slice(f4).some((e: any) => e.control_key === CK('Alt') && !e.down), 'Switch window: a click on the picture lets go of Alt first');
+    await run('alt-tab'); const f5 = events().length; await p.click('[data-m=view]'); await p.waitForTimeout(150);
+    ok(events().slice(f5).some((e: any) => e.control_key === CK('Alt') && !e.down) && await p.locator('#switcher:not([hidden])').count() === 0, 'Switch window: handing control back lets go of Alt and closes the switcher');
+    await p.click('[data-m=control]'); await run('alt-tab'); const f6 = events().length; await p.click('#end'); await p.waitForTimeout(250);
+    ok(events().slice(f6).some((e: any) => e.control_key === CK('Alt') && !e.down), 'Switch window: ending the session lets go of Alt first');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `shortcuts threw: ${(e as Error).message.split('\n').slice(0, 14).join(' | ')}`); }
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p);
+    ok(await p.locator('[data-act=shortcuts]').count() === 0 && await p.locator('#shortcuts').count() === 0, 'View mode: no Shortcuts menu');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `view shortcuts threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // Keyboard only: the Shortcuts menu opens from the keyboard, items are reached by Tab and run by Enter, Escape closes it and the picture has the keyboard again.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]');
+    await p.focus('[data-act=shortcuts]'); await p.keyboard.press('Enter'); await p.waitForSelector('#shortcuts:popover-open'); await p.waitForTimeout(80);
+    ok(await p.evaluate(() => document.activeElement?.closest('#shortcuts') !== null), 'Shortcuts by keyboard: the menu takes the focus when it opens');
+    const from = r.host.received.filter((m: any) => m.key_event).length;
+    await p.keyboard.press('Tab'); await p.keyboard.press('Tab'); const name = await p.evaluate(() => (document.activeElement as HTMLElement)?.dataset.act);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(150);
+    ok(name === 'sc-windows' && r.host.received.filter((m: any) => m.key_event).length - from === 2, `Shortcuts by keyboard: Tab twice reaches "${name}" and Enter sends it`);
+    ok(await p.evaluate(() => document.activeElement?.id === 'screen'), 'Shortcuts by keyboard: after a shortcut the picture has the keyboard');
+    await p.focus('[data-act=shortcuts]'); await p.keyboard.press('Enter'); await p.waitForSelector('#shortcuts:popover-open'); await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+    ok(await p.evaluate(() => document.activeElement?.id === 'screen'), 'Shortcuts by keyboard: Escape closes the menu and the picture has the keyboard');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `shortcuts by keyboard threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+  // Full screen in control asks the browser to keep keys (Keyboard Lock) and lets go on leaving, handing back and ending.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 }), 1280, (pg) => pg.addInitScript(() => { const w = window as any; w.__kl = []; Object.defineProperty(navigator, 'keyboard', { configurable: true, value: { lock: async () => { w.__kl.push('lock'); }, unlock: () => { w.__kl.push('unlock'); } } }); }));
+    await waitFrame(p); await p.click('[data-act=got-it]');
+    await p.click('[data-act=fs]'); await p.waitForFunction(() => (window as any).__kl.includes('lock'), null, { timeout: 4000 }).catch(() => {});
+    ok(await p.evaluate(() => (window as any).__kl.includes('lock')), 'Keyboard Lock: asked for when full screen starts in control');
+    await p.click('[data-act=leave]'); await p.waitForTimeout(300);
+    ok(await p.evaluate(() => (window as any).__kl.at(-1) === 'unlock'), 'Keyboard Lock: let go when full screen ends');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `keyboard lock threw: ${(e as Error).message.split('\n').slice(0, 3).join(' | ')}`); }
+
+  // COMBOS=1: what the viewer sends for typed combinations (Chrome, synthetic key events: proves the translation, not what a browser keeps for itself).
+  if (process.env.COMBOS) {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control', idle: 600 })); await waitFrame(p); await p.click('[data-act=got-it]'); await p.locator('#screen').click();
+    const names = Object.fromEntries(Object.entries(hbb.ControlKey).map(([k, v]) => [v, k]));
+    for (const combo of process.env.COMBOS!.includes('+') ? process.env.COMBOS!.split(',') : ['Control+c', 'Control+Alt+Delete', 'Control+Shift+Escape', 'Alt+Tab', 'Alt+F4', 'Meta+r', 'Meta+l', 'Meta+d', 'Meta+e', 'Meta+i', 'Control+w', 'Control+t', 'Control+Tab', 'F5', 'F11', 'Escape', 'PrintScreen', 'Control+Escape']) {
+      const from = r.host.received.filter((m: any) => m.key_event).length;
+      await p.evaluate(() => { (window as any).__dp = []; document.getElementById('screen')!.addEventListener('keydown', (e) => (window as any).__dp.push(e.defaultPrevented), { once: false }); });
+      await await p.locator('#screen').click(); await p.waitForTimeout(750); const from2 = r.host.received.filter((m: any) => m.key_event).length;
+      await p.keyboard.press(combo); await p.waitForTimeout(120);
+      const ev = r.host.received.filter((m: any) => m.key_event).slice(from2).map((m: any) => m.key_event);
+      console.log(`COMBO ${combo.padEnd(22)} -> ${ev.map((e: any) => `${e.down ? '+' : '-'}${e.control_key !== undefined && e.control_key !== null && e.chr === 0 || e.control_key ? names[e.control_key] : String.fromCharCode(e.chr)}${e.modifiers?.length ? '[' + e.modifiers.map((x: number) => names[x]).join('+') + ']' : ''}`).join(' ') || '(nothing sent)'}`);
+    }
+    await ctx.close(); await r.close();
+  }
   // N2: View pressed while a paste waits for the clipboard prompt leaves no key held on the screen, which obeys "ignore input".
   try {
     const r = await rig(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); ctx.setDefaultTimeout(6000);

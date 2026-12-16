@@ -4,8 +4,11 @@ import type { Session } from './session.js';
 import { canvasToRemote } from './input.js';
 
 /** `movesOnly` sends pointer moves and nothing else (no buttons, wheel or keys). Returns a detach function. */
-export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, opts: { movesOnly?: boolean; /** Send the Command key as Control (default on a Mac). */ macCommand?: boolean } = {}): () => void {
-  const mac = opts.macCommand ?? (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || ''));
+export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, opts: { movesOnly?: boolean; /** Send the Command key as Control (default on a Mac). */ macCommand?: boolean; /** Mac only: when this returns true, Command is sent as the Windows key instead of Control. */ commandAsWindows?: () => boolean; /** Called when a click or key here closed the window switcher (Alt let go), so the page can hide its bar. */ onSwitcherClosed?: () => void } = {}): () => void {
+  const isMac = opts.macCommand ?? (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || ''));
+  // Command is Control (copy and paste stay natural) unless the person chose to send the real Windows key.
+  const macNow = () => isMac && !(opts.commandAsWindows?.() ?? false);
+  const switching = () => session.switcherHeld?.().includes('Alt') ?? false;
   let detached = false;
   let latest: { x: number; y: number } | null = null; let queued = false;
   const flush = () => { queued = false; if (latest) { session.sendMouse({ type: 'move', ...latest }); latest = null; } };
@@ -20,6 +23,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     // A click on the picture gives it the keyboard.
     try { canvas.focus({ preventScroll: true }); } catch { /* not focusable */ }
     try { canvas.setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
+    if (switching()) { session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); } // a click chooses the window and lets go of Alt first
     const p = at(e); if (!p) return;
     last = p; const b = name(e.button);
     if (session.sendMouse({ type: 'down', button: b, ...p })) held.set(b, p);
@@ -33,7 +37,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   const releaseButtons = () => { for (const [b, p] of held) session.sendMouse({ type: 'up', button: b, ...(last ?? p) }); held.clear(); };
   const onWheel = (e: WheelEvent) => { session.sendMouse({ type: 'wheel', x: Math.sign(e.deltaX), y: -Math.sign(e.deltaY) }); e.preventDefault(); };
   const modsOf = (e: KeyboardEvent, altGraph: boolean) =>
-    [(e.ctrlKey || (mac && e.metaKey)) && !altGraph && 'Control', e.altKey && !altGraph && 'Alt', !mac && e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+    [(e.ctrlKey || (macNow() && e.metaKey)) && !altGraph && 'Control', (e.altKey || switching()) && !altGraph && 'Alt', !macNow() && e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
   // Browsers on a Mac give no keyup for a letter released while Command is held: remember them and release them with Command.
   const underCommand = new Map<string, KeyboardEvent>();
   // While a paste waits for the clipboard hand-off (the browser may prompt for permission), later key events queue
@@ -46,6 +50,13 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   const onKey = (down: boolean) => (e: KeyboardEvent) => {
     if (e.isComposing) return; // IME text arrives as its own events
     const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+    const mac = macNow();
+    // While the window switcher holds Alt: Enter chooses, Escape cancels (and is sent), Tab and the arrows step; each carries the held Alt.
+    if (switching() && (e.key === 'Enter' || e.key === 'Escape')) {
+      e.preventDefault();
+      if (down) { if (e.key === 'Escape') { session.sendKey({ key: 'Escape', code: 'sc:Esc', down: true, modifiers: ['Alt'] }); session.sendKey({ key: 'Escape', code: 'sc:Esc', down: false, modifiers: ['Alt'] }); } session.sendShortcut?.('alt-tab-done'); opts.onSwitcherClosed?.(); }
+      return;
+    }
     const paste = down && !altGraph && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'v';
     const isMeta = e.key === 'Meta';
     const key = mac && isMeta ? 'Control' : e.key, code = mac && isMeta ? e.code.replace('Meta', 'Control') : e.code;
@@ -68,6 +79,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   };
   const releaseAll = () => { releaseButtons(); underCommand.clear(); if (chain && !detached) queue(() => session.releaseKeys()); else session.releaseKeys(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
+  const onPageHide = () => releaseAll();
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);
   canvas.addEventListener('pointermove', onMove);
@@ -77,6 +89,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
     canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
     canvas.addEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide);
   }
   return () => {
     detached = true; // a paste still waiting on the clipboard prompt must not send its key after this
@@ -84,6 +97,7 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
     canvas.removeEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
     releaseAll();
   };
 }

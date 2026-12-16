@@ -2,10 +2,11 @@
 // Draws a View (see state.ts) into the static page skeleton. Text only ever goes in with textContent.
 import { ICONS } from './icons.js';
 import type { Card, Model, View } from './state.js';
+import { SHORTCUTS, type ShortcutId, type SwitchStep } from '../../src/keys.js';
 import { DEFAULT_CONFIG, hostBuildFor, type Config, type HostCommit } from './config.js';
 
 export interface Actions {
-  end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; key(k: 'ctrl-alt-del' | 'alt-tab'): void;
+  end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; shortcut(id: ShortcutId | SwitchStep): void; commandAsWindows(on: boolean): void;
   clipboard(): void; menuClosed(): void; fullscreen(): void; size(): void; gotIt(): void; stay(): void; licences(open: boolean): void; back(): void;
 }
 const $ = (id: string) => document.getElementById(id)!;
@@ -24,6 +25,39 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 const btn = (id: string, cls: string, label: string, on: () => void, ic?: string, extra: Record<string, string> = {}) => {
   const b = h('button', { type: 'button', class: `button ${cls}`, 'data-act': id, ...extra }, ic ? icon(ic) : null, label); b.addEventListener('click', on); return b;
 };
+
+/** The Shortcuts button and its menu: ready-made keys for the screen, named by what they do with their keys beside them. */
+function shortcutsMenu(m: Model, a: Actions): HTMLElement {
+  const wrap = h('span', { class: 'sc-wrap' });
+  const pop = h('div', { id: 'shortcuts', popover: '', class: 'more sc', role: 'group', 'aria-label': 'Shortcuts' });
+  for (const sc of SHORTCUTS) {
+    const b = h('button', { type: 'button', class: 'button quiet sm sc-item', 'data-act': `sc-${sc.id}`, ...(sc.caution ? { 'data-caution': 'true' } : {}) }, h('span', { class: 'sc-name' }, sc.label), h('kbd', { class: 'sc-keys' }, sc.keys));
+    b.addEventListener('click', () => { pop.hidePopover?.(); a.shortcut(sc.id); }); pop.append(b);
+  }
+  pop.append(h('p', { class: 'sc-note' }, 'Security screen and Lock can take the screen off air until someone signs in at it.'));
+  const lockable = typeof navigator !== 'undefined' && typeof (navigator as Navigator & { keyboard?: { lock?: unknown } }).keyboard?.lock === 'function';
+  pop.append(h('p', { class: 'sc-note', id: 'sc-browser' }, lockable ? 'Full screen sends typed Windows, Alt+Tab and Esc to the screen; hold Esc to leave.' : 'This browser keeps Windows, Alt+Tab and some other keys for itself when you type them: use this menu.'));
+  if (typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || '')) {
+    const t = h('button', { type: 'button', class: 'button quiet sm sc-item', role: 'switch', 'aria-checked': String(!!m.cmdWin), 'data-act': 'sc-cmd' }, h('span', { class: 'sc-name' }, 'Command sends the Windows key'), h('kbd', { class: 'sc-keys' }, m.cmdWin ? 'On' : 'Off'));
+    t.addEventListener('click', () => a.commandAsWindows(!m.cmdWin)); pop.append(t);
+  }
+  // Opened from the keyboard or the mouse, the first item takes the focus so Tab and Enter work at once; closing hands the keyboard back to the picture.
+  pop.addEventListener('toggle', (e) => { const st = (e as Event & { newState?: string }).newState; if (st === 'open') pop.querySelector<HTMLElement>('.sc-item')?.focus(); else if (st === 'closed') queueMicrotask(a.menuClosed); });
+  const open = h('button', { type: 'button', class: 'button quiet sm', 'aria-label': 'Shortcuts', title: 'Shortcuts: ready-made keys for the screen', popovertarget: 'shortcuts', 'data-act': 'shortcuts' }, icon('keyboard'), h('span', { class: 'hide-s' }, 'Shortcuts'));
+  wrap.append(open, pop); return wrap;
+}
+
+/** The window switcher bar: shown while Alt is held on the screen so Tab can step through windows. */
+function drawSwitcher(m: Model, a: Actions) {
+  const el = $('switcher'); const on = !!m.switching;
+  if (el.hidden === !on) return;
+  el.hidden = !on;
+  if (!on) { el.replaceChildren(); return; }
+  // The bar's buttons must not take the keyboard from the picture: losing it would let go of Alt, and the switcher would close under the person's finger.
+  if (!el.dataset.wired) { el.dataset.wired = '1'; el.addEventListener('mousedown', (e) => e.preventDefault()); }
+  el.replaceChildren(h('span', { class: 'sw-t', role: 'status' }, 'Switching windows: Tab steps, Enter chooses, Esc cancels'),
+    btn('sw-prev', 'quiet sm', 'Previous', () => a.shortcut('alt-tab-prev')), btn('sw-next', 'quiet sm', 'Next', () => a.shortcut('alt-tab-next')), btn('sw-done', 'primary sm', 'Choose', () => a.shortcut('alt-tab-done')));
+}
 
 function setTimer(el: HTMLElement, text: string) {
   el.dataset.t = text; const [a, b] = text.split(' of ');
@@ -53,7 +87,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   if (cfg?.logo && !$('logo').getAttribute('src')) { $('logo').setAttribute('src', cfg.logo); if (cfg.logoDark) $('logo-dark').setAttribute('srcset', cfg.logoDark); $('logo-wrap').hidden = false; }
 
   if (v.bar === 'session') {
-    const sig = [v.mode, v.modePressed, v.keys, v.clipboard, v.quality, m.actual].join();
+    const sig = [v.mode, v.modePressed, v.keys, v.clipboard, v.quality, m.actual, m.cmdWin].join();
     const t = $('tools');
     if (t.dataset.sig !== sig) {
       const hadFocus = t.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null;
@@ -67,16 +101,13 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
         }
         t.append(seg);
       } else if (v.mode === 'viewing') t.append(h('span', { class: 'state' }, 'Viewing'));
-      if (v.keys) t.append(btn('ctrl-alt-del', 'quiet sm hide-s', 'Ctrl+Alt+Del', () => a.key('ctrl-alt-del'), 'keyboard', { title: 'Send Ctrl+Alt+Del to the screen' }));
+      if (v.keys) t.append(shortcutsMenu(m, a));
       t.append(h('span', { class: 'grow' }));
       t.append(h('span', { class: 'v-q', 'data-q': v.quality, title: 'Link to the screen' }, h('span', { class: 'bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')), h('span', { class: 'lbl' }, v.quality === 'good' ? 'Good' : v.quality === 'slow' ? 'Slow' : 'No signal')));
       t.append(h('span', { class: 'v-time', id: 'timer', title: m.limit !== undefined ? 'Time connected, and the limit' : 'Time' })); setTimer($('timer'), v.timer);
       // Secondary controls live in one popover so the bar stays quiet: size, and the keys and clipboard when control is on.
       const pop = h('div', { id: 'more', popover: '', class: 'more', role: 'group', 'aria-label': 'More controls' });
       pop.append(btn('size', 'quiet sm', m.actual ? 'Fit to window' : 'Actual size', () => { pop.hidePopover?.(); a.size(); }, m.actual ? 'fit' : 'maximize'));
-      if (v.keys) {
-        pop.append(btn('alt-tab', 'quiet sm', 'Alt+Tab', () => a.key('alt-tab'), 'keyboard'), btn('ctrl-alt-del', 'quiet sm show-s', 'Ctrl+Alt+Del', () => a.key('ctrl-alt-del'), 'keyboard'));
-      }
       if (v.clipboard) pop.append(btn('clipboard', 'quiet sm', 'Send my clipboard', () => { pop.hidePopover?.(); a.clipboard(); }, 'clipboard'));
       pop.addEventListener('toggle', (e) => { if ((e as Event & { newState?: string }).newState === 'closed') queueMicrotask(a.menuClosed); });
       const more = h('button', { type: 'button', class: 'button secondary icon', 'aria-label': 'More controls', title: 'More controls', popovertarget: 'more', 'data-act': 'more' }, icon('more'));
@@ -86,6 +117,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
     } else { const tm = document.getElementById('timer'); if (tm && tm.dataset.t !== v.timer) setTimer(tm, v.timer); }
   }
 
+  drawSwitcher(m, a);
   const pic = $('pic'); pic.hidden = v.picture === 'none';
   pic.classList.toggle('dim', v.picture === 'dim'); pic.classList.toggle('ctl', v.controlFrame);
   $('stage').dataset.size = m.actual ? 'actual' : 'fit';

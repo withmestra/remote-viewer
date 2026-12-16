@@ -64,6 +64,26 @@ describe('mode and permissions from the ticket', () => {
 });
 
 describe('keys', () => {
+  it('a shortcut goes out as the keys a keyboard makes, each released; the switcher holds Alt until it is let go, handed back, or released', async () => {
+    const s = await go(base({ ticket: ticket() }));
+    expect(s.sendShortcut('lock')).toBe(true); await waitFor(() => inputs().length === 4);
+    expect(inputs().map((m) => `${m.key_event!.down ? '+' : '-'}${m.key_event!.control_key ?? m.key_event!.chr}`)).toEqual([`+${hbb.ControlKey.Meta}`, '+108', '-108', `-${hbb.ControlKey.Meta}`]);
+    expect(inputs().every((m) => m.key_event!.control_key !== hbb.ControlKey.LockScreen)).toBe(true);
+    expect(s.sendShortcut('alt-tab-next')).toBe(false); // only while the switcher is open
+    expect(s.sendShortcut('alt-tab')).toBe(true); expect(s.switcherHeld()).toEqual(['Alt']);
+    expect(s.sendShortcut('alt-tab-next')).toBe(true); expect(s.switcherHeld()).toEqual(['Alt']);
+    await waitFor(() => inputs().length === 9); const before = inputs().length; s.releaseKeys(); await waitFor(() => inputs().length === before + 1);
+    expect(inputs().at(-1)!.key_event).toMatchObject({ control_key: hbb.ControlKey.Alt, down: false }); expect(s.switcherHeld()).toEqual([]);
+    expect(s.sendShortcut('alt-tab')).toBe(true); await waitFor(() => inputs().length === 13); const b2 = inputs().length;
+    s.setLetGo(true); await waitFor(() => inputs().length === b2 + 1);
+    expect(inputs().at(-1)!.key_event).toMatchObject({ control_key: hbb.ControlKey.Alt, down: false }); expect(s.switcherHeld()).toEqual([]);
+    expect(s.sendShortcut('run')).toBe(false); // handed back: nothing goes out
+  });
+  it('Ctrl+Alt+Del stays the host\'s own single key, and Done with no switcher open is harmless', async () => {
+    const s = await go(base({ ticket: ticket() }));
+    expect(s.sendShortcut('ctrl-alt-del')).toBe(true); expect(s.sendShortcut('alt-tab-done')).toBe(true);
+    await waitFor(() => inputs().length >= 1); expect(inputs()).toHaveLength(1);
+  });
   it('sends hotkeys as chr down and up with the modifier, and special keys as one event', async () => {
     const s = await go(base({ ticket: ticket() }));
     s.sendKey({ key: 'Control', code: 'ControlLeft', down: true }); s.sendKey({ key: 'c', code: 'KeyC', down: true, modifiers: ['Control'] });

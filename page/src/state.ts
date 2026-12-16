@@ -35,6 +35,8 @@ export interface Model {
   elapsed: number; limit?: number; left?: number;
   /** Seconds until this page ends the session for lack of input; present only inside the warning window. */
   idleLeft?: number;
+  /** The window switcher holds Alt on the screen (Switch window was chosen); Mac only: Command is sent as the Windows key. */
+  switching?: boolean; cmdWin?: boolean;
   hint: boolean; endConfirm: boolean; licences: boolean; fullscreen: boolean; actual: boolean;
   ending?: Ending; failure?: Failure;
   /** Support code and clock time for errors. */

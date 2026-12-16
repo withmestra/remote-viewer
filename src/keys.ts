@@ -65,6 +65,50 @@ export function specialKeyMessage(k: SpecialKey): hbb.IMessage[] {
   }
 }
 
+/**
+ * Ready-made shortcuts, sent as the key events a real keyboard would make: each modifier goes down, the key is clicked, each modifier comes up.
+ * Windows+L is sent as plain keys (Windows, then L): the host refuses only its own dedicated lock key, never these. Ctrl+Alt+Del cannot be typed
+ * (Windows takes it from the keyboard driver), so it goes as the host's own Ctrl+Alt+Del key.
+ */
+export type ShortcutId = 'ctrl-alt-del' | 'task-manager' | 'windows' | 'run' | 'explorer' | 'desktop' | 'settings' | 'alt-tab' | 'alt-f4' | 'lock';
+/** Steps of a window switcher that stays open: Alt is held until `alt-tab-done`. */
+export type SwitchStep = 'alt-tab-next' | 'alt-tab-prev' | 'alt-tab-done';
+export interface Shortcut { id: ShortcutId; label: string; keys: string; /** Can take the screen off air until someone signs in at it. */ caution?: boolean }
+export const SHORTCUTS: readonly Shortcut[] = [
+  { id: 'ctrl-alt-del', label: 'Security screen', keys: 'Ctrl+Alt+Del', caution: true },
+  { id: 'task-manager', label: 'Task Manager', keys: 'Ctrl+Shift+Esc' },
+  { id: 'windows', label: 'Start menu', keys: 'Windows' },
+  { id: 'run', label: 'Run', keys: 'Win+R' },
+  { id: 'explorer', label: 'File Explorer', keys: 'Win+E' },
+  { id: 'desktop', label: 'Show desktop', keys: 'Win+D' },
+  { id: 'settings', label: 'Settings', keys: 'Win+I' },
+  { id: 'alt-tab', label: 'Switch window', keys: 'Alt+Tab' },
+  { id: 'alt-f4', label: 'Close window', keys: 'Alt+F4' },
+  { id: 'lock', label: 'Lock', keys: 'Win+L', caution: true },
+];
+type Press = { key: string; mods: string[]; chr?: boolean };
+const SHORTCUT_PRESS: Partial<Record<ShortcutId | SwitchStep, Press>> = {
+  'task-manager': { key: 'Escape', mods: ['Control', 'Shift'] }, run: { key: 'r', mods: ['Meta'] }, explorer: { key: 'e', mods: ['Meta'] }, desktop: { key: 'd', mods: ['Meta'] },
+  settings: { key: 'i', mods: ['Meta'] }, lock: { key: 'l', mods: ['Meta'] }, 'alt-f4': { key: 'F4', mods: ['Alt'] },
+};
+const code = (k: string) => `sc:${k}`;
+/**
+ * The key events for one shortcut, in order. `held` is what stays down afterwards (only the window switcher holds Alt, so Tab can step on).
+ * Tracked like typed keys: a release for each is always sent, also when the session ends halfway.
+ */
+export function shortcutSteps(id: ShortcutId | SwitchStep): { events: KeyInput[]; holds: string[] } {
+  const ev: KeyInput[] = []; const down: string[] = [];
+  const press = (key: string, down_: boolean, mods: string[]) => ev.push({ key, code: code(key), down: down_, modifiers: [...mods] });
+  const withMods = (mods: string[], key: string) => { const on: string[] = []; for (const m of mods) { press(m, true, on); on.push(m); } press(key, true, on); press(key, false, on); for (const m of [...mods].reverse()) { on.pop(); press(m, false, on); } };
+  if (id === 'windows') { withMods([], 'Meta'); return { events: ev, holds: down }; }
+  if (id === 'alt-tab') { press('Alt', true, []); press('Tab', true, ['Alt']); press('Tab', false, ['Alt']); return { events: ev, holds: ['Alt'] }; }
+  if (id === 'alt-tab-next') { press('Tab', true, ['Alt']); press('Tab', false, ['Alt']); return { events: ev, holds: ['Alt'] }; }
+  if (id === 'alt-tab-prev') { press('Shift', true, ['Alt']); press('Tab', true, ['Alt', 'Shift']); press('Tab', false, ['Alt', 'Shift']); press('Shift', false, ['Alt']); return { events: ev, holds: ['Alt'] }; }
+  if (id === 'alt-tab-done') { press('Alt', false, []); return { events: ev, holds: [] }; }
+  const p = SHORTCUT_PRESS[id]; if (p) withMods(p.mods, p.key);
+  return { events: ev, holds: down };
+}
+
 /** Remembers what each physical key sent on press so its release always matches, and can free all of them. */
 export class KeyTracker {
   private held = new Map<string, hbb.IKeyEvent>();

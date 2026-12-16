@@ -6,7 +6,7 @@ import { handshake, type Mode } from './handshake.js';
 import { decodeMessage, encodeMessage } from './framing.js';
 import { VideoPipeline, type DecoderDeps, type FrameStat } from './decoder.js';
 import { mouseMessage, type MouseInput } from './input.js';
-import { KeyTracker, specialKeyMessage, type KeyInput, type SpecialKey } from './keys.js';
+import { KeyTracker, shortcutSteps, specialKeyMessage, type KeyInput, type ShortcutId, type SpecialKey, type SwitchStep } from './keys.js';
 import { parseTicketInfo, type TicketInfo } from './ticket.js';
 import { computeCapabilities, describeSession, type Capabilities, type SessionBanner } from './capabilities.js';
 import { browserClipboard, clipboardMessage, incomingClipboardText, type ClipboardBridge } from './clipboard.js';
@@ -111,6 +111,13 @@ export interface Session {
   sendKey(i: KeyInput): boolean;
   /** Ctrl+Alt+Del and the like. */
   sendSpecialKey(k: SpecialKey): boolean;
+  /**
+   * Send a ready-made shortcut as the keys a keyboard would make. `alt-tab` leaves Alt held (see `switcherOpen`) so `alt-tab-next`, `alt-tab-prev` can step on;
+   * `alt-tab-done` lets go. Everything held is released when the session ends, input is handed back, or the page loses focus. False when it cannot be sent.
+   */
+  sendShortcut(id: ShortcutId | SwitchStep): boolean;
+  /** Modifiers a shortcut is holding for the window switcher (empty when closed): typed keys must carry them or the screen would let go of Alt. */
+  switcherHeld(): string[];
   /** Release every key the screen believes is held (call on blur, hide, and before handing focus elsewhere). */
   releaseKeys(): void;
   /** Hand control back (true) or take it again (false) without a new session: input and clipboard stop in both directions and the screen is asked to ignore both. */
@@ -179,6 +186,8 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   if (o.signal?.aborted) ctl.abort();
   const sleep = o.sleep ?? defaultSleep;
   const keys = new KeyTracker();
+  const heldByShortcut = new Set<string>();
+  const freeKeys = () => { heldByShortcut.clear(); return keys.releaseAll(); };
   const bridge = o.clipboardBridge ?? browserClipboard();
 
   // What the session may do. The ticket (when there is one) is a hint known at once; the screen's own permission
@@ -260,7 +269,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
         if (pi.permission === P.Keyboard) hostPerms.keyboard = Boolean(pi.enabled);
         else if (pi.permission === P.Clipboard) hostPerms.clipboard = Boolean(pi.enabled);
         else if (pi.permission === P.File) hostPerms.file = Boolean(pi.enabled);
-        if (!hostPerms.keyboard && pi.permission === P.Keyboard) keys.releaseAll();
+        if (!hostPerms.keyboard && pi.permission === P.Keyboard) freeKeys();
         refreshCaps();
       }
       else if (m.peer_info?.displays?.length) {
@@ -312,7 +321,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
   const lost = async (e: ViewerError): Promise<void> => {
     pipeline?.close(); pipeline = null; stream = null;
     setStalled(false);
-    keys.releaseAll(); // the screen released them when the session ended; forget ours
+    freeKeys(); // the screen released them when the session ended; forget ours
     const rc = o.reconnect;
     // A ticket given as plain text is single use: a reconnect would only be refused. A function mints a fresh one.
     if (rc === false || !e.retryable || (credentialKind === 'ticket' && typeof cred === 'string')) return finish(e);
@@ -371,8 +380,23 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       if (!s || !caps.input) return false;
       return specialKeyMessage(k).every((m) => trySend(s, m));
     },
+    sendShortcut(id) {
+      const s = live();
+      if (!s || !caps.input || letGo) return false;
+      if (id === 'alt-tab-done' && heldByShortcut.size === 0) return true;
+      if ((id === 'alt-tab-next' || id === 'alt-tab-prev') && !heldByShortcut.has('Alt')) return false; // only while the switcher is open
+      if (id === 'ctrl-alt-del') return specialKeyMessage('ctrl-alt-del').every((m) => trySend(s, m));
+      const { events, holds } = shortcutSteps(id);
+      for (const e of events) {
+        const m = keys.event(e);
+        if (m && !trySend(s, m)) { for (const r of freeKeys()) trySend(s, r); return false; } // cut off halfway: let go of everything already pressed
+      }
+      if (id === 'alt-tab-done') heldByShortcut.clear(); else for (const h of holds) heldByShortcut.add(h);
+      return true;
+    },
+    switcherHeld: () => [...heldByShortcut],
     releaseKeys() {
-      const s = live(); const ms = keys.releaseAll();
+      const s = live(); const ms = freeKeys();
       if (s) for (const m of ms) trySend(s, m);
     },
     setLetGo(v) {
@@ -380,7 +404,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       letGo = v;
       const s = stream;
       // Every held key is released BEFORE the screen is told to ignore input, or its release would be dropped and the key stay down there.
-      const releases = v ? keys.releaseAll() : [];
+      const releases = v ? freeKeys() : [];
       if (!s || state !== 'connected' || !caps.input) return;
       for (const m of releases) trySend(s, m);
       const O = hbb.OptionMessage.BoolOption;
