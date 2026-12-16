@@ -19,6 +19,9 @@ import type { CodecSupport } from '../src/codecs.js';
 import { summary } from '../perf/stats.mjs';
 // @ts-expect-error plain .mjs helper
 import { headersFor } from '../page/headers.mjs';
+// @ts-expect-error plain .mjs helper
+import { startImpairment } from '../perf/impair.mjs';
+import tls from 'node:tls';
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
 const base = { idUrl: env('RH_ID'), relayUrl: env('RH_RELAY'), hostId: env('RH_HOST'), serverKey: env('RH_KEY'), hostKey: env('RH_HOST_KEY') };
@@ -73,6 +76,18 @@ const attempt = async (name: string, cred: string, kind: 'ticket' | 'password' =
   catch (e: any) { return { name, admitted: false, code: e.code, message: e.message, ms: Date.now() - t }; }
 };
 
+// RH_CODECS=vp9 (a comma-separated list): what the browser runs offer. RH_SLOW=<kbps>[:<ms each way>]: every wss connection goes through a narrow link on this machine.
+const codecs = process.env.RH_CODECS?.split(',');
+const slow = process.env.RH_SLOW ? await (async () => {
+  const [kbps, delay] = process.env.RH_SLOW!.split(':').map(Number); const u = new URL(base.relayUrl);
+  if (u.protocol !== 'wss:' || new URL(base.idUrl).host !== u.host) throw new Error('RH_SLOW needs one wss relay');
+  const port = Number(u.port || 443), link = await startImpairment({ target: `${u.hostname}:${port}`, bw: kbps! / 1000, delay: delay ?? 0 });
+  // The certificate is still checked against the relay's own name.
+  const real = tls.connect as any;
+  (tls as any).connect = (o: any, ...rest: any[]) => real(o?.host === u.hostname ? { ...o, host: '127.0.0.1', port: link.port, servername: u.hostname } : o, ...rest);
+  return { name: u.hostname, port, local: link.port as number };
+})() : null;
+
 // --- the built viewer in real Chrome ---
 const pageConfig = () => ({ ...JSON.parse(readFileSync('dist-page/config.json', 'utf8')), relays: [{ idUrl: base.idUrl, relayUrl: base.relayUrl, serverKey: base.serverKey }] });
 async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => Promise<void> }>) => Promise<T>): Promise<T> {
@@ -85,7 +100,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
   });
   await new Promise<void>((ok) => web.listen(0, '127.0.0.1', () => ok()));
   const origin = `http://127.0.0.1:${(web.address() as { port: number }).port}`;
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: slow ? [`--host-resolver-rules=MAP ${slow.name}:${slow.port} 127.0.0.1:${slow.local}`] : [] });
   try {
     return await fn(async () => {
       const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
@@ -94,7 +109,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
     });
   } finally { await browser.close(); web.close(); }
 }
-const start = (page: Page, mode: 'view' | 'control') => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
+const start = (page: Page, mode: 'view' | 'control') => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode, ...(codecs ? { codecs } : {}) }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
 const commands: Record<string, () => Promise<unknown>> = {
   /** The hosted page on a view-only ticket: a screenshot early (the notice is still a full banner) and one after it has folded. */
@@ -136,6 +151,14 @@ const commands: Record<string, () => Promise<unknown>> = {
       r.stream.close(); await sleep(500);
     }
     o.stream.close(); return result;
+  },
+  /** The corners and the centre, sent on a control ticket; a second session says where the cursor went. Every offset must be 0,0. */
+  corners: async () => {
+    const o = await observer(), c = await raw(mint({ perms: 3 })); const { w, h } = size(c), rows: any[] = []; await sleep(800);
+    for (const [x, y] of [[Math.round(w / 2) + 3, Math.round(h / 2) + 3], [0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1], [w >> 1, h >> 1]] as const) {
+      const n = o.cursor.length; move(c, x, y); await sleep(700); const p = o.cursor.slice(n).at(-1); rows.push({ sent: [x, y], landed: p ? [p.x, p.y] : null });
+    }
+    c.stream.close(); o.stream.close(); return { size: [w, h], rows };
   },
   /** Hold one view session open and print when it ends (End and the kill switch are sent on the host meanwhile). */
   hold: async () => {
