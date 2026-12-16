@@ -11,7 +11,8 @@ export PERF_PROFILES=baseline PERF_MODES=${PERF_MODES:-control} PERF_N=${PERF_N:
 echo "== $name codec=$codec q=$q fps=$f"
 PERF_TESTS=first,input PERF_OUT=$out/a node perf/run.mjs > $out/a.log 2>&1
 # fps phase with host sampling; counters cover the host, the Player and standby
-secs=$(( PERF_FPS_N * (PERF_WINDOW_MS/1000*2 + 6 + 9) + 20 ))
+nw=2; [[ -n ${PERF_SKIP_SWEEP:-} ]] && nw=1
+secs=$(( PERF_FPS_N * (PERF_WINDOW_MS/1000*nw + 6 + 9) + 20 ))
 c='"\Process(rustdesk*)\% Processor Time" "\Process(rustdesk*)\Working Set - Private" "\Process(mestra-player*)\% Processor Time" "\Process(mestra-standby*)\% Processor Time" "\Process(rustdesk*)\ID Process" "\Process(mestra-player*)\ID Process" "\Processor(_Total)\% Processor Time" "\Memory\Available MBytes"'
 pc "wmic os get LocalDateTime /value" > $out/pc-clock-start.txt; date +%s > $out/mac-clock-start.txt
 pc "typeperf $c -sc $secs -si 1" > $out/typeperf.csv 2> $out/typeperf.err &

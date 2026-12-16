@@ -100,7 +100,7 @@ async function fpsRuns(cfgBase: typeof base, n: number) {
         return { perSec, t0, t1, bytesTotal: bytes, fps: f.length / secs, kbps: (bytes * 8) / secs / 1000, frames: f.length, keys: f.filter((x) => x[3]).length, decode: f.map((x) => x[2]),
           maxGapMs: gaps.length ? Math.max(...gaps) : secs * 1000, gapsOver500: gaps.filter((g) => g > 500).length };
       };
-      runs.push({ static: await win('static'), sweep: await win('sweep') });
+      { const st = await win('static'); runs.push({ static: st, sweep: env('PERF_SKIP_SWEEP', '') ? st : await win('sweep') }); }
       log(`  fps run ${i + 1}/${n}: static ${runs.at(-1).static.fps.toFixed(1)} fps ${runs.at(-1).static.kbps.toFixed(0)} kbps; sweep ${runs.at(-1).sweep.fps.toFixed(1)} fps ${runs.at(-1).sweep.kbps.toFixed(0)} kbps`);
     } catch (e: any) { failed++; log(`  fps run ${i} failed: ${e?.code ?? e?.message ?? e}`); }
     await page.evaluate(() => (window as any).perf.stop()).catch(() => {}); await close(); await sleep(1500);

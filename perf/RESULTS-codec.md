@@ -37,3 +37,23 @@ CPU is rustdesk (all instances, % of the whole 4-thread PC) over the fps windows
 ## Not measured
 - Motion content. Only mouse moves were allowed on the kiosk and the cursor is not in the video, so the encode cost of software VP8/VP9/AV1 on a changing 1024x768 screen, and the true fps and bitrate ceilings, are unmeasured. This is the number that decides software versus hardware. Needs either Nick's OK to play content on the kiosk or an offline ffmpeg encode benchmark on the PC.
 - Lower initial resolution (changes a Windows display mode), forced-keyframe probe, AV1 first-frame trick, off-LAN (relay hop, tunnel, 4G).
+
+## Motion (added after Nick approved moving content on the PC)
+
+Content: one full-screen WPF window (PowerShell, software already on the PC; 60 rectangles bouncing at about 60 Hz plus a running clock text) shown over the Player in the console session through a one-off interactive scheduled task `MrtMotion`, temporary folder `C:\ProgramData\mrt-motion`. It moved: the encoded bitrate was 540-1130 kbps in every condition, against 0-36 kbps static. Settings: balanced quality, fps 30 requested (60 in the last row), N=8 connections, 20 s steady-state window each, no sweep window (raw: `perf/out-codec/m*/`). Idle cost of the window itself (no session): `perf/out-codec/motion-window-idle.csv`.
+Setup and teardown: the window process (PowerShell PID 7544) was closed by exact PID (it needed `taskkill /f /pid 7544`), the task deleted, the folder removed. Player (4300, 6704) and standby (6532) PIDs unchanged, RustDesk config hashes unchanged, no host setting changed.
+
+| condition | codec | n first / fps | fps static | fps sweep | kbps static | kbps sweep | first frame p50 / p95 ms | login to 1st frame p50 / p95 | 1st-frame decode ms | 1st-frame KB | input raw p50 / p95 | host CPU % of PC (rustdesk, p50 / p95) | PC total CPU p50 / p95 | player+standby CPU % p50 / p95 | rustdesk mem MB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| m1-h264-fps30 | h264 1024x768 | 8 / 8 | 28.6 | 28.6 | 1008 | 1008 | 251 / 333 | 165 / 222 | 3.3 | 10.9 | 41 / 50 | 5.8 / 11.4 | 31.5 / 39.9 | 0.4 / 3.1 | 76 |
+| m2-vp9-fps30 | vp9 1024x768 | 8 / 8 | 14.6 | 14.6 | 537 | 537 | 211 / 315 | 110 / 146 | 3.0 | 22.2 | 35 / 44 | 7.7 / 21.7 | 24.3 / 41.6 | 0.0 / 1.8 | 157 |
+| m3-av1-fps30 | av1 1024x768 | 8 / 8 | 16.4 | 16.4 | 925 | 925 | 193 / 299 | 93 / 201 | 5.0 | 11.9 | 41 / 48 | 14.6 / 31.3 | 0.0 / 0.0 | 0.0 / 1.5 | 74 |
+| m4-vp8-fps30 | vp8 1024x768 | 8 / 8 | 5.1 | 5.1 | 542 | 542 | 167 / 204 | 81 / 91 | 1.8 | 13.3 | 45 / 48 | 6.5 / 10.6 | 0.0 / 0.0 | 0.4 / 2.3 | 68 |
+| m5-h264-fps60 | h264 1024x768 | 8 / 8 | 31.8 | 31.8 | 1130 | 1130 | 254 / 302 | 158 / 205 | 3.6 | 13.1 | 43 / 48 | 6.5 / 12.3 | 31.3 / 40.0 | 0.4 / 2.3 | 79 |
+
+Reading the table: fps and kbps are decoded at the viewer; "host CPU" is RustDesk as % of the whole 4-thread PC (25 % = one full thread); the PC-total column includes the WPF window and, for the AV1 and VP8 rows, the total counter was not captured (shown as 0.0). Player + standby CPU stayed at p50 0.0-0.4 %, p95 1.5-3.1 % in every row: not starved. Player dropped frames were not read (that would need touching the Player).
+
+- Hardware H.264 (QSV) keeps up with a changing screen: 28.6 fps at the default 30, 31.8 fps at 60, about 1.0-1.1 Mbps, host CPU p50 5.8-6.5 % (p95 11-12 %), first frame 251 / 333 ms.
+- Software VP9 delivers only 14.6 fps, AV1 16.4 fps, VP8 5.1 fps (about 540-925 kbps): the host cannot encode this content at 30 fps on this CPU. AV1 costs 14.6 % p50 / 31 % p95 of the PC (over one full thread at the p95), VP9 7.7 / 21.7 %, VP8 6.5 / 10.6 % but at 5 fps.
+- Software codecs still reach first frame sooner (VP8 167, AV1 193, VP9 211 vs H.264 251 ms p50).
+- Input latency stayed 35-45 ms p50 in all rows.
