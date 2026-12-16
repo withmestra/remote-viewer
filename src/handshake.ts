@@ -104,9 +104,10 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
       const m = decodeRendezvous(await id.next(Math.max(50, deadline - Date.now())));
       if (m.punch_hole_response) {
         const p = m.punch_hole_response, F = hbb.PunchHoleResponse.Failure;
+        // First: a refusal in words leaves `failure` at 0, which is ID_NOT_EXIST.
+        if (p.other_failure) throw new ViewerError('REFUSED', `relay refused: ${p.other_failure}`);
         if (p.failure === F.ID_NOT_EXIST || p.failure === F.OFFLINE) throw new ViewerError('HOST_OFFLINE', 'the host is offline or unknown');
         if (p.failure === F.LICENSE_MISMATCH || p.failure === F.LICENSE_OVERUSE) throw new ViewerError('REFUSED', 'the relay refused the licence key');
-        if (p.other_failure) throw new ViewerError('REFUSED', `relay refused: ${p.other_failure}`);
       } else if (m.relay_response) rr = m.relay_response;
     }
     if (rr.refuse_reason) throw new ViewerError('REFUSED', `relay refused: ${rr.refuse_reason}`);

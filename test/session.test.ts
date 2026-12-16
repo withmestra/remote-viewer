@@ -133,6 +133,7 @@ describe('refusals', () => {
     await waitFor(() => host.sockets.size === 0); // nothing left open
   };
   it('host offline -> HOST_OFFLINE (no 10 s wait)', () => refused('offline', 'HOST_OFFLINE'));
+  it('too many requests at the relay -> REFUSED, not offline', () => refused('busy', 'REFUSED'));
   it('hbbs gives no signed key -> IDENTITY_INVALID (no unencrypted fallback)', async () => { await refused('no-pk', 'IDENTITY_INVALID'); expect(host.logins).toHaveLength(0); });
   it('host key signed by another key -> IDENTITY_INVALID', () => refused('bad-sig', 'IDENTITY_INVALID'));
   it('host key for another id -> IDENTITY_INVALID', () => refused('wrong-id', 'IDENTITY_INVALID'));
