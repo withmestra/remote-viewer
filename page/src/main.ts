@@ -66,7 +66,10 @@ document.getElementById('pic')!.addEventListener('keydown', (e) => {
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.licences) actions.licences(false); else if (e.key === 'Escape' && m.endConfirm) actions.keepGoing(); });
 document.addEventListener('fullscreenchange', () => { m.fullscreen = document.fullscreenElement !== null; render(); if (detachInput) refocus(); else if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
-for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) document.addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true });
+// Idle is the page's to apply in View (the screen cannot tell whether anyone is watching) and in Control: only this tab's own mouse, key, touch and wheel count; traffic from the screen never does.
+// A hidden tab gets no such events, so it counts as idle; coming back runs the check at once, because a hidden tab's timers are slowed.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'] as const) document.addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true });
 
 function mapFailure(e: ViewerError): Failure {
   switch (e.code) {

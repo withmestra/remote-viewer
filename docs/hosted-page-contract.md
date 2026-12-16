@@ -263,3 +263,18 @@ ticket=AgobLD1OX0prjH2eDxorPE2qqqqqu7tMzI3d7u7u7u7uASNFZ4mrTN6PASNFZ4mrzQMAAAAAa
 A Go implementation must produce the same `sig` from the seed and details bytes, and must see the page refuse each of these: the same link opened at origin `https://evil.example`; the same `details` and `sig`
 with the last character of the ticket changed; one character of `details` changed; `sig` made without the domain string; a key list that does not contain the public key above.
 `test/page/signed.test.ts` runs all of these against the page's reader.
+
+## 8. Who applies which limit
+
+| Limit | Control session | View session |
+| --- | --- | --- |
+| Maximum length (`limit` / `ends`) | the host ends it; the page also ends it at `ends` | the host ends it; the page also ends it at `ends` |
+| Idle (`idle`) | the host applies it | **the page applies it**: the host cannot tell whether anyone is watching a View session |
+
+The page's idle rule, in both modes: after `idle` seconds with no mouse, keyboard, touch or wheel activity **in the viewer tab**, it warns ("Still there?", in the last minute), offers "Stay connected", then
+ends the session. Traffic from the screen never counts as activity, and a hidden tab counts as idle (it gets no input events). The limits run from the login, not from the first picture.
+`test/` and `e2e/run.mjs fixes` ("Idle in View") prove it for View.
+
+**A session ended at the screen.** When the host sends a close reason the page shows "Ended at the screen or by <operator>" with the reason the screen gave: this is an ending, not an error. A reason of
+"Timeout" (the host's own receive timeout) reads "The screen lost contact with you". A socket that closes with no reason reads "The connection was lost" (R-310). The host's "End now" button on its notice
+should therefore send a close reason (any text other than "Timeout"); no new code is needed on the page.

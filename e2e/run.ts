@@ -432,6 +432,19 @@ if (MODE === 'shots') {
     ok(!(await o4.p.locator('#unverified').isVisible()), 'Item 8 a signed link shows no unverified notice'); await o4.ctx.close(); await r4.close();
   } catch (e) { ok(false, `Item 8 threw: ${(e as Error).message.split('\n')[0]}`); }
 
+  // Idle in View: the page ends a View session after the link's idle time with no activity in this tab; activity keeps it going; the screen's traffic does not count.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view', idle: 4 })); await waitFrame(p);
+    await waitState(p, 'ended-idle', 12000).catch(() => {});
+    ok(await stateOf(p) === 'ended-idle', `Idle in View: no activity for the idle time ends the session although frames keep arriving (page is in ${await stateOf(p)})`);
+    ok(r.host.live.size === 0, 'Idle in View: the screen has no session left');
+    await ctx.close(); await r.close();
+    const r2 = await rig(); const o2 = await open(r2, frag(r2, { mode: 'view', idle: 4 })); await waitFrame(o2.p);
+    for (let i = 0; i < 8; i++) { await o2.p.mouse.move(100 + i * 10, 200); await o2.p.waitForTimeout(1000); }
+    ok(['view', 'idle'].includes((await stateOf(o2.p)) ?? '') && r2.host.live.size === 1, `Idle in View: mouse activity keeps it going (page is in ${await stateOf(o2.p)}; warning window is always open at idle=4)`);
+    await o2.ctx.close(); await r2.close();
+  } catch (e) { ok(false, `Idle in View threw: ${(e as Error).message.split('\n')[0]}`); }
+
   // I6: 10 s of silence is a stall, not an end; the picture comes back when the screen answers.
   try {
     const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p); r.pump.stop = true;
