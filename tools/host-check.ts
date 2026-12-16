@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // OPT-IN checks against a real Mestra Remote host through a real relay (not part of `npm test`). Tickets are signed here with a TEST
 // key that only a test build of the host trusts. Never clicks or types: every input is a mouse MOVE.
-//   RH_ID=wss://../ws/id RH_RELAY=wss://../ws/relay RH_KEY=<server key> RH_HOST=<screen id> RH_SEED=<file: signing seed, base64url>
+//   RH_ID=wss://../ws/id RH_RELAY=wss://../ws/relay RH_KEY=<server key> RH_HOST=<screen id> RH_HOST_KEY=<43 characters, base64url> RH_SEED=<file: signing seed, base64url>
 //   RH_OTHER_SEED=<file> RH_OUT=<dir> node tools/run-host-check.mjs <shot|refusals|viewonly|hold|try|first|fps|input> [seconds]
-//   RH_RELAY_KEY=<key>  only when the rendezvous and relay servers have different keys (a test rendezvous beside the real relay).
+// RH_HOST_KEY is read from the host itself over a channel that is not the relay: the viewer refuses anyone who answers with another key.
 import nacl from 'tweetnacl';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -17,25 +17,12 @@ import { mouseMessage } from '../src/input.js';
 import type { CodecSupport } from '../src/codecs.js';
 // @ts-expect-error plain .mjs helpers
 import { summary } from '../perf/stats.mjs';
-
-/** Test rigs only: RH_KEY is the rendezvous server's; put the relay's own key (same length) in what is sent to the relay. */
-function swapRelayKey({ relayUrl, from, to }: { relayUrl: string; from: string; to: string }) {
-  const send = WebSocket.prototype.send, enc = new TextEncoder(), a = enc.encode(from), b = enc.encode(to), done = new WeakSet<WebSocket>();
-  WebSocket.prototype.send = function (this: WebSocket, d: any) {
-    if (this.url === relayUrl && !done.has(this) && typeof d !== 'string') {
-      const u = new Uint8Array(d instanceof ArrayBuffer ? d : d.buffer, d.byteOffset ?? 0, d.byteLength).slice();
-      const i = u.findIndex((_, k) => a.every((v, j) => u[k + j] === v));
-      if (i >= 0) u.set(b, i);
-      done.add(this); d = u;
-    }
-    return send.call(this, d);
-  };
-}
+// @ts-expect-error plain .mjs helper
+import { headersFor } from '../page/headers.mjs';
 
 const env = (k: string) => process.env[k] ?? (() => { throw new Error(`set ${k}`); })();
-const base = { idUrl: env('RH_ID'), relayUrl: env('RH_RELAY'), hostId: env('RH_HOST'), serverKey: env('RH_KEY') };
-const swap = process.env.RH_RELAY_KEY ? { relayUrl: base.relayUrl, from: base.serverKey, to: process.env.RH_RELAY_KEY } : null;
-if (swap) { if (swap.from.length !== swap.to.length) throw new Error('key lengths differ'); swapRelayKey(swap); }
+const base = { idUrl: env('RH_ID'), relayUrl: env('RH_RELAY'), hostId: env('RH_HOST'), serverKey: env('RH_KEY'), hostKey: env('RH_HOST_KEY') };
+if (!/^[A-Za-z0-9_-]{43}$/.test(base.hostKey)) throw new Error('RH_HOST_KEY must be 43 base64url characters');
 const out = process.env.RH_OUT ?? '.scratch/host-check'; mkdirSync(out, { recursive: true });
 const N = Number(process.env.RH_N ?? '10');
 const [cmd, arg] = process.argv.slice(2);
@@ -57,9 +44,9 @@ function mint(t: Spec = {}): string {
 // --- a raw client: the viewer's own handshake, then any message, with none of the viewer's own limits ---
 const vp9: CodecSupport = { supported: [{ codec: 'vp9', codecString: 'vp09.00.40.08', hardwareAcceleration: 'no-preference' }] };
 interface Raw extends HandshakeResult { frames: number; cursor: { t: number; x: number; y: number }[]; closed: { t: number; reason: string } | null; login: number }
-async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket'): Promise<Raw> {
+async function raw(credential: string, kind: 'ticket' | 'password' = 'ticket', hostKey = base.hostKey): Promise<Raw> {
   // mode 'control': the login does not ask the host to ignore input, so only the ticket can stop it.
-  const r = await handshake({ ...base, credential, credentialKind: kind, mode: 'control', codecs: Promise.resolve(vp9), fps: 30, mark: () => {} }) as Raw;
+  const r = await handshake({ ...base, hostKey, credential, credentialKind: kind, mode: 'control', codecs: Promise.resolve(vp9), fps: 30, mark: () => {} }) as Raw;
   Object.assign(r, { frames: 0, cursor: [], closed: null, login: Date.now() });
   r.stream.onFrame = (b) => {
     const m = decodeMessage(b);
@@ -80,19 +67,21 @@ async function observer(): Promise<Raw> {
 }
 const move = (r: Raw, x: number, y: number) => { const d = r.peerInfo.displays?.[0]; r.stream.send(encodeMessage(mouseMessage({ type: 'move', x, y }, { x: d?.x ?? 0, y: d?.y ?? 0 }))); };
 const size = (r: Raw) => ({ w: r.peerInfo.displays?.[0]?.width ?? 0, h: r.peerInfo.displays?.[0]?.height ?? 0 });
-const attempt = async (name: string, cred: string, kind: 'ticket' | 'password' = 'ticket') => {
+const attempt = async (name: string, cred: string, kind: 'ticket' | 'password' = 'ticket', hostKey?: string) => {
   const t = Date.now();
-  try { const r = await raw(cred, kind); await sleep(500); r.stream.close(); return { name, admitted: true, ms: Date.now() - t }; }
+  try { const r = await raw(cred, kind, hostKey); await sleep(500); r.stream.close(); return { name, admitted: true, ms: Date.now() - t }; }
   catch (e: any) { return { name, admitted: false, code: e.code, message: e.message, ms: Date.now() - t }; }
 };
 
 // --- the built viewer in real Chrome ---
+const pageConfig = () => ({ ...JSON.parse(readFileSync('dist-page/config.json', 'utf8')), relays: [{ idUrl: base.idUrl, relayUrl: base.relayUrl, serverKey: base.serverKey }] });
 async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => Promise<void> }>) => Promise<T>): Promise<T> {
-  const types: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html' };
+  const types: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
   const web = createServer((q, r) => {
-    const u = (q.url ?? '/').split('?')[0]!; const f = u.startsWith('/perf/') ? join('perf', u.slice(6)) : u === '/page' ? 'perf/page.html' : join('dist', u === '/' ? 'index.html' : u);
+    const u = (q.url ?? '/').split('?')[0]!; const f = u.startsWith('/perf/') ? join('perf', u.slice(6)) : u === '/page' ? 'perf/page.html' : cmd === 'shot' ? join('dist-page', u === '/' ? 'index.html' : u) : join('dist', u === '/' ? 'index.html' : u);
+    if (cmd === 'shot' && u === '/config.json') { r.writeHead(200, { ...headersFor(pageConfig()), 'content-type': types['.json']! }); r.end(JSON.stringify(pageConfig())); return; }
     if (f.includes('..') || !existsSync(f)) { r.writeHead(404); r.end(); return; }
-    r.writeHead(200, { 'content-type': types[extname(f)] ?? 'application/octet-stream' }); r.end(readFileSync(f));
+    r.writeHead(200, { ...(cmd === 'shot' ? headersFor(pageConfig()) : {}), 'content-type': types[extname(f)] ?? 'application/octet-stream' }); r.end(readFileSync(f));
   });
   await new Promise<void>((ok) => web.listen(0, '127.0.0.1', () => ok()));
   const origin = `http://127.0.0.1:${(web.address() as { port: number }).port}`;
@@ -100,8 +89,7 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
   try {
     return await fn(async () => {
       const ctx = await browser.newContext({ viewport: { width: 1300, height: 900 } });
-      if (swap) await ctx.addInitScript(swapRelayKey, swap);
-      const page = await ctx.newPage(); await page.goto(`${origin}${cmd === 'shot' ? '/' : '/page'}`);
+      const page = await ctx.newPage(); await page.goto(`${origin}${cmd === 'shot' ? '/config.json' : '/page'}`);
       return { page, close: () => ctx.close() };
     });
   } finally { await browser.close(); web.close(); }
@@ -109,17 +97,16 @@ async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => P
 const start = (page: Page, mode: 'view' | 'control') => page.evaluate((c) => (window as any).perf.start(c), { ...base, ticket: mint({ perms: mode === 'control' ? 3 : 1 }), mode }) as Promise<{ clickToFirstFrame: number; stages: Record<string, number>; info: any }>;
 
 const commands: Record<string, () => Promise<unknown>> = {
-  /** The demo page on a view-only ticket: a screenshot early (the notice is still a full banner) and one after it has folded. */
+  /** The hosted page on a view-only ticket: a screenshot early (the notice is still a full banner) and one after it has folded. */
   shot: () => withPage(async (open) => {
     const { page, close } = await open();
-    for (const [k, v] of Object.entries(base)) await page.fill(`[name=${k}]`, v);
-    await page.fill('[name=credential]', mint()); await page.click('#go');
-    await page.waitForFunction(() => (window as any).__stats?.frames >= 3 || (window as any).__error, null, { timeout: 40000 });
-    await sleep(1500); await page.screenshot({ path: `${out}/viewer-banner.png`, fullPage: true });
-    await page.locator('#screen').screenshot({ path: `${out}/screen-banner.png` });
-    await sleep(11000); await page.screenshot({ path: `${out}/viewer-folded.png`, fullPage: true });
-    const r = await page.evaluate(() => ({ stats: (window as any).__stats, state: (window as any).__state, error: (window as any).__error, banner: (window as any).__banner }));
-    await page.click('#stop').catch(() => {}); await close(); return r;
+    const link = new URLSearchParams({ v: '1', ticket: mint(), host: base.hostId, mode: 'view', hostKey: base.hostKey, name: 'Test screen' });
+    await page.goto(`${new URL(page.url()).origin}/#${link}`);
+    const t = Date.now(); await page.waitForFunction(() => !document.getElementById('pic')!.hidden || !document.getElementById('over')!.hidden && /\S/.test(document.getElementById('card')!.querySelector('h2')?.textContent ?? ''), null, { timeout: 40000 });
+    await sleep(4000); await page.screenshot({ path: `${out}/viewer-banner.png` });
+    await sleep(11000); await page.screenshot({ path: `${out}/viewer-folded.png` });
+    const r = { waited: Date.now() - t, picture: await page.locator('#pic').isVisible(), card: await page.locator('#card').textContent(), hash: await page.evaluate(() => location.hash) };
+    await page.locator('#end').click({ timeout: 2000 }).catch(() => {}); await sleep(500); await close(); return r;
   }),
   refusals: async () => {
     const rows = [];
@@ -131,6 +118,8 @@ const commands: Record<string, () => Promise<unknown>> = {
     rows.push(await attempt('signed by another key', mint({ seed: env('RH_OTHER_SEED') })));
     rows.push(await attempt('shell-only perms', mint({ perms: 4 })));
     const good = mint();
+    // The viewer must hang up before it sends the ticket, so the same ticket still works afterwards.
+    rows.push(await attempt('good ticket, link made for another host key', good, 'ticket', randomBytes(32).toString('base64url')));
     rows.push(await attempt('good ticket, first use', good));
     rows.push(await attempt('good ticket, replayed', good));
     return rows;
