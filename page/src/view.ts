@@ -154,7 +154,7 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
       if (k === 'close') acts.append(btn('close', 'secondary', 'Close', () => a.licences(false)));
       if (k === 'cancel-session') acts.append(btn('cancel-session', 'danger', 'End session', a.confirmEnd));
       if (k === 'support' && cfg?.links.support) acts.append(h('a', { class: 'button secondary', href: cfg.links.support, rel: 'noopener noreferrer', target: '_blank' }, 'Contact support'));
-      if (k === 'back') acts.append(h('a', { class: 'button primary', href: 'about:blank', 'data-act': 'back' }, 'Back to the screen’s page'));
+      if (k === 'back') acts.append(h('a', { class: `button ${c.kind === 'ended' ? 'secondary' : 'primary'}`, href: back ?? '#', 'data-act': 'back', ...(back ? { rel: 'noopener noreferrer' } : { role: 'button' }) }, back ? 'Back to the screen’s page' : 'Close this tab'));
     }
     card.append(acts);
     if (!back) for (const b of acts.querySelectorAll<HTMLAnchorElement>('a[data-act=back]')) b.addEventListener('click', (e) => { e.preventDefault(); a.back(); });
