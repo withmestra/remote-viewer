@@ -55,6 +55,42 @@ profile (each session 30 s static + 30 s pointer sweep, moves only).
 
 ### Impaired profiles (same measures)
 
+### Click to first frame (ms, p50 / p95 / max)
+
+| profile | view | control | n ok (view/control) |
+|---|---|---|---|
+| delay20 | 441 / 475 / 510 | 446 / 470 / 473 | 20/20 (failed 0/0) |
+| delay50 | 736 / 766 / 797 | 736 / 758 / 759 | 20/20 (failed 0/0) |
+| delay100 | 1231 / 1268 / 1287 | 1248 / 1321 / 1384 | 20/20 (failed 0/0) |
+| bw5 | 258 / 406 / 424 | 285 / 432 / 437 | 20/20 (failed 0/0) |
+| bw2 | 336 / 446 / 462 | 326 / 372 / 392 | 20/20 (failed 0/0) |
+| stall | 243 / 315 / 325 | 233 / 260 / 292 | 20/20 (failed 0/0) |
+
+### Frame rate and bitrate (30 s windows; p50 / p95 / max across sessions)
+
+| profile | window | fps | kbps | decode ms (all frames) | longest gap ms | sessions with a gap >500 ms | sessions |
+|---|---|---|---|---|---|---|---|
+| delay20 | static | 20.8 / 20.9 / 21.0 | 47 / 49 / 49 | 0.8 / 2.0 / 5.6 | 156 / 200 / 204 | 0 | 5 |
+| delay20 | sweep | 20.8 / 20.9 / 20.9 | 36 / 38 / 38 | 0.9 / 2.1 / 6.0 | 156 / 158 / 158 | 0 | 5 |
+| delay50 | static | 20.8 / 20.9 / 20.9 | 47 / 49 / 49 | 0.8 / 1.4 / 3.6 | 154 / 156 / 156 | 0 | 5 |
+| delay50 | sweep | 20.8 / 20.9 / 20.9 | 36 / 38 / 38 | 0.8 / 1.8 / 5.6 | 156 / 157 / 158 | 0 | 5 |
+| delay100 | static | 20.7 / 20.8 / 20.8 | 45 / 47 / 47 | 0.8 / 1.0 / 3.2 | 155 / 158 / 158 | 0 | 5 |
+| delay100 | sweep | 20.8 / 20.9 / 20.9 | 34 / 36 / 36 | 0.8 / 1.4 / 2.6 | 155 / 157 / 157 | 0 | 5 |
+| bw5 | static | 20.9 / 20.9 / 20.9 | 47 / 48 / 48 | 0.9 / 1.7 / 6.5 | 155 / 165 / 168 | 0 | 5 |
+| bw5 | sweep | 20.8 / 20.9 / 20.9 | 36 / 37 / 37 | 0.9 / 1.7 / 7.5 | 156 / 196 / 205 | 0 | 5 |
+| bw2 | static | 20.8 / 20.8 / 20.8 | 47 / 48 / 48 | 0.8 / 1.4 / 3.8 | 171 / 206 / 209 | 0 | 5 |
+| bw2 | sweep | 20.8 / 20.9 / 20.9 | 36 / 38 / 38 | 0.8 / 1.1 / 14.2 | 157 / 173 / 176 | 0 | 5 |
+
+### Input latency (ms, p50 / p95 / max)
+
+| profile | raw | adjusted | read-back echo RTT | n (missed) |
+|---|---|---|---|---|
+| delay20 | 45 / 72 / 74 | 14 / 41 / 43 | 62 / 90 / 103 | 20 (0) |
+| delay50 | 77 / 98 / 103 | 47 / 69 / 74 | 59 / 67 / 74 | 20 (0) |
+| delay100 | 137 / 203 / 242 | 107 / 173 / 212 | 61 / 74 / 82 | 20 (0) |
+| bw5 | 43 / 47 / 49 | 13 / 17 / 19 | 61 / 84 / 86 | 20 (0) |
+| bw2 | 42 / 47 / 47 | 12 / 17 / 17 | 60 / 77 / 79 | 20 (0) |
+
 
 Profiles: `delay20/50/100` = that many ms added each way; `bw5`/`bw2` = 5 / 2 Mbit/s cap each way; `stall` = the pipe freezes for 600 ms
 about every 3 s (0.5-1.5x jitter) both ways.
