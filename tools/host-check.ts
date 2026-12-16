@@ -89,7 +89,8 @@ const slow = process.env.RH_SLOW ? await (async () => {
 })() : null;
 
 // --- the built viewer in real Chrome ---
-const pageConfig = () => ({ ...JSON.parse(readFileSync('dist-page/config.json', 'utf8')), relays: [{ idUrl: base.idUrl, relayUrl: base.relayUrl, serverKey: base.serverKey }] });
+const pageConfig = () => ({ ...JSON.parse(readFileSync('dist-page/config.json', 'utf8')), relays: [{ idUrl: base.idUrl, relayUrl: base.relayUrl, serverKey: base.serverKey }],
+  allowUnsigned: true }); // the page's own TEST setting, for this local copy only: a link from `viewerLink` is not signed yet
 async function withPage<T>(fn: (open: () => Promise<{ page: Page; close: () => Promise<void> }>) => Promise<T>): Promise<T> {
   const types: Record<string, string> = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
   const web = createServer((q, r) => {
