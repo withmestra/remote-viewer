@@ -18,6 +18,7 @@ export interface HandshakeInput {
   mode: Mode;
   codecs: Promise<CodecSupport>;
   fps: number;
+  quality?: number;
   signal?: AbortSignal;
   WebSocketImpl?: WebSocketCtor;
   mark: (name: 'ws_open' | 'signed_key' | 'relay_paired' | 'login') => void;
@@ -35,7 +36,7 @@ export function mapLoginError(text: string): ViewerError {
 }
 
 /** The one place the credential becomes a LoginRequest, so a ticket format only changes this. */
-export function buildLoginRequest(i: { hostId: string; credential: string; mode: Mode; fps: number; hash: { salt: string; challenge: string }; codecs: CodecSupport }): hbb.ILoginRequest {
+export function buildLoginRequest(i: { hostId: string; credential: string; mode: Mode; fps: number; quality?: number; hash: { salt: string; challenge: string }; codecs: CodecSupport }): hbb.ILoginRequest {
   const O = hbb.OptionMessage.BoolOption;
   return {
     username: i.hostId,
@@ -45,7 +46,8 @@ export function buildLoginRequest(i: { hostId: string; credential: string; mode:
     my_platform: 'Web',
     version: VERSION,
     option: {
-      image_quality: hbb.ImageQuality.Balanced,
+      ...(i.quality && i.quality > 4 ? { image_quality: hbb.ImageQuality.NotSet, custom_image_quality: i.quality << 8 }
+        : { image_quality: i.quality === 4 ? hbb.ImageQuality.Best : i.quality === 2 ? hbb.ImageQuality.Low : hbb.ImageQuality.Balanced }),
       supported_decoding: buildSupportedDecoding(i.codecs),
       custom_fps: i.fps,
       // View mode asks the host itself to ignore input (peer_keyboard_enabled gates mouse and keys).
@@ -100,7 +102,7 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
 
     let hash: hbb.IHash | undefined;
     while (!hash) { const m = decodeMessage(await relay.next(T)); if (m.hash) hash = m.hash; else if (m.test_delay) relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); }
-    relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, mode: inp.mode, fps: inp.fps, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
+    relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, mode: inp.mode, fps: inp.fps, quality: inp.quality, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
     for (;;) {
       const m = decodeMessage(await relay.next(T * 2));
       if (m.test_delay) { relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); continue; }

@@ -5,7 +5,7 @@
 import { hbb } from './proto.js';
 import { ViewerError } from './errors.js';
 
-export type CodecName = 'h264' | 'vp9' | 'av1';
+export type CodecName = 'h264' | 'vp9' | 'av1' | 'vp8';
 /** Order of preference: H.264 is universal and hardware decoded almost everywhere. */
 export const CODEC_ORDER: readonly CodecName[] = ['h264', 'vp9', 'av1'];
 
@@ -14,6 +14,7 @@ export const CODEC_CANDIDATES: Record<CodecName, readonly string[]> = {
   h264: ['avc1.640033', 'avc1.4D4033', 'avc1.42E033', 'avc1.42E01F'],
   vp9: ['vp09.00.41.08', 'vp09.00.10.08'],
   av1: ['av01.0.08M.08'],
+  vp8: ['vp8'],
 };
 
 export interface ProbeConfig { codec: string; hardwareAcceleration: 'prefer-hardware' | 'no-preference'; codedWidth: number; codedHeight: number; optimizeForLatency: true }
@@ -34,7 +35,8 @@ export const webCodecsProbe: ProbeFn = async (config) => {
  * preference order. Throws NO_DECODER (before any socket is opened) when there are none.
  */
 export async function detectCodecs(probe: ProbeFn = webCodecsProbe, only?: readonly CodecName[]): Promise<CodecSupport> {
-  const wanted = CODEC_ORDER.filter((c) => !only || only.includes(c));
+  // An explicit list is also the preference order (the first supported one is what the host is asked for).
+  const wanted: CodecName[] = only ? [...only] : [...CODEC_ORDER];
   const found = await Promise.all(wanted.map(async (codec): Promise<CodecChoice | null> => {
     for (const hardwareAcceleration of ['prefer-hardware', 'no-preference'] as const) {
       for (const codecString of CODEC_CANDIDATES[codec]) {
@@ -50,7 +52,7 @@ export async function detectCodecs(probe: ProbeFn = webCodecsProbe, only?: reado
   return { supported };
 }
 
-/** The SupportedDecoding put in LoginRequest.option. H.265 and VP8 are always 0. */
+/** The SupportedDecoding put in LoginRequest.option. H.265 is always 0; VP8 only when asked for. */
 export function buildSupportedDecoding(s: CodecSupport): hbb.ISupportedDecoding {
   const has = (c: CodecName) => s.supported.some((x) => x.codec === c);
   const first = s.supported[0]!.codec;
@@ -60,8 +62,8 @@ export function buildSupportedDecoding(s: CodecSupport): hbb.ISupportedDecoding 
     ability_vp9: has('vp9') ? 1 : 0,
     ability_av1: has('av1') ? 1 : 0,
     ability_h265: 0,
-    ability_vp8: 0,
-    prefer: first === 'h264' ? P.H264 : first === 'vp9' ? P.VP9 : P.AV1,
+    ability_vp8: has('vp8') ? 1 : 0,
+    prefer: first === 'h264' ? P.H264 : first === 'vp9' ? P.VP9 : first === 'vp8' ? P.VP8 : P.AV1,
     prefer_chroma: hbb.Chroma.I420,
   };
 }

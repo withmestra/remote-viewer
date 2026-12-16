@@ -40,6 +40,12 @@ export interface ConnectOptions {
   onState?: (state: ViewerState, detail?: ViewerError) => void;
   onStats?: (stats: ViewerStats) => void;
   fps?: number;
+  /** 2 low, 3 balanced (default), 4 best, above 4 a custom bitrate percentage (host ratio = pct*2/100, max 2000). */
+  quality?: number;
+  /** Configure the decoder for the preferred codec while the handshake runs (default true). */
+  warmDecoder?: boolean;
+  /** Send refresh_video right after login (default true). */
+  earlyRefresh?: boolean;
   reconnect?: { maxAttempts?: number; baseMs?: number; maxMs?: number; stableMs?: number } | false;
   signal?: AbortSignal;
   // Injection points (tests, other runtimes)
@@ -122,14 +128,8 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     stats.timestamps = { t_connect_start: performance.now() };
     const credential = await resolveCredential(cred);
     const mark = (name: 'ws_open' | 'signed_key' | 'relay_paired' | 'login') => { stats.timestamps[`t_${name}`] = performance.now(); emit(); };
-    const r = await handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, credential, mode: o.mode, codecs, fps, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
-    stream = r.stream; peerInfo = r.peerInfo;
-    const d = peerInfo.displays?.[peerInfo.current_display ?? 0];
-    origin = { x: d?.x ?? 0, y: d?.y ?? 0 };
-    remote = { width: d?.width ?? 0, height: d?.height ?? 0 };
-    const best = r.codecs.supported[0]!;
-    stats.codec = best.codec; stats.codecString = best.codecString;
-    pipeline = new VideoPipeline(deps, r.codecs, {
+    const hp = handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, credential, mode: o.mode, codecs, fps, quality: o.quality, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
+    const makePipeline = (cs: CodecSupport): VideoPipeline => new VideoPipeline(deps, cs, {
       requestRefresh: () => { try { stream?.send(encodeMessage({ misc: { refresh_video: true } })); } catch { /* closing */ } },
       onFrame: (f) => {
         stats.frames++; stats.bytes += f.bytes; stats.droppedFrames = f.dropped; stats.codec = f.codec; stats.width = f.width; stats.height = f.height;
@@ -139,6 +139,15 @@ export async function connect(o: ConnectOptions): Promise<Session> {
       },
       onFatal: (e) => finish(e),
     });
+    if (o.warmDecoder !== false) { const cs = await codecs.catch(() => null); if (cs) { pipeline = makePipeline(cs); pipeline.prewarm(); } }
+    const r = await hp;
+    stream = r.stream; peerInfo = r.peerInfo;
+    const d = peerInfo.displays?.[peerInfo.current_display ?? 0];
+    origin = { x: d?.x ?? 0, y: d?.y ?? 0 };
+    remote = { width: d?.width ?? 0, height: d?.height ?? 0 };
+    const best = r.codecs.supported[0]!;
+    stats.codec = best.codec; stats.codecString = best.codecString;
+    pipeline ??= makePipeline(r.codecs);
     const s = r.stream;
     s.onFrame = (payload) => {
       let m: hbb.Message;
@@ -151,7 +160,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
         origin = { x: dd?.x ?? 0, y: dd?.y ?? 0 };
       }
     };
-    s.send(encodeMessage({ misc: { refresh_video: true } }));
+    if (o.earlyRefresh !== false) s.send(encodeMessage({ misc: { refresh_video: true } }));
     connectedAt = performance.now();
     setState('connected');
     s.onClose = (e) => { if (!userClosed && stream === s) void lost(e); };
