@@ -6,9 +6,9 @@
   ],
   "returnOrigins": [],
   "links": {
-    "viewerSource": "https://example.org/source/viewer",
-    "viewerLicences": "https://example.org/source/viewer/licences",
-    "hostSource": "https://example.org/source/host",
-    "hostLicences": "https://example.org/source/host/licences"
+    "viewerSource": "source/viewer.tar.gz",
+    "viewerLicences": "source/NOTICE",
+    "hostSource": "source/host.tar.gz",
+    "hostLicences": "source/host.tar.gz"
   }
 }

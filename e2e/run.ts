@@ -27,22 +27,29 @@ function accessUnits(file: string) {
   for (const s of starts) { if (nal(s) === 9) flush(s); cur.push(s); }
   flush(b.length); return aus;
 }
-const FPS = 30, STREAM = '.scratch/page-1280x720.h264';
-if (!existsSync(STREAM)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=1280x720:rate=${FPS}:duration=4`, '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '30',
-  '-x264-params', `aud=1:repeat-headers=1:keyint=${FPS * 2}:min-keyint=${FPS * 2}:scenecut=0:bframes=0`, '-f', 'h264', STREAM]);
-const AUS = accessUnits(STREAM);
+const FPS = 30;
+const stream = (size: string) => {
+  const f = `.scratch/page-${size}.h264`;
+  if (!existsSync(f)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${FPS}:duration=4`, '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '30',
+  '-x264-params', `aud=1:repeat-headers=1:keyint=${FPS * 2}:min-keyint=${FPS * 2}:scenecut=0:bframes=0`, '-f', 'h264', f]);
+  return accessUnits(f);
+};
+const SIZE = process.env.RIG_SIZE ?? '1280x720';
+const STREAMS: Record<string, { data: Uint8Array; key: boolean }[]> = {};
+const aus = (size: string) => (STREAMS[size] ??= stream(size));
 
 // ---- one rig: a fake host, and the page served beside it with the real headers and a config naming only that host
 const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 interface Rig { host: FakeHost; base: string; cfg: any; close(): Promise<void>; pump: { stop: boolean }; requests: string[]; }
-async function rig(o: { dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean } = {}): Promise<Rig> {
+async function rig(o: { dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean; size?: string } = {}): Promise<Rig> {
+  const AUS = aus(o.size ?? SIZE);
   const host = await new FakeHost().ready(); host.greedyH265 = false; host.frame = { data: AUS[0]!.data, key: true, pts: 0 };
   const dist = o.dist ?? THEME_DIR;
   const cfg = JSON.parse(readFileSync(join(dist, 'config.json'), 'utf8'));
   cfg.product = process.env.E2E_PRODUCT ?? 'Remote'; cfg.operator = cfg.operator ?? 'the service';
   cfg.relays = [{ idUrl: host.idUrl, relayUrl: host.relayUrl, serverKey: host.serverKey }];
   cfg.returnOrigins = ['https://app.example.org'];
-  cfg.links = { viewerSource: 'https://example.org/viewer', viewerLicences: 'https://example.org/viewer/licences', hostSource: 'https://example.org/host', hostLicences: 'https://example.org/host/licences', support: 'https://example.org/support' };
+  cfg.links.support = 'https://example.org/support';
   const requests: string[] = [];
   const headers = headersFor(cfg);
   const web: Server = createServer((q, r) => {
@@ -174,6 +181,23 @@ if (MODE === 'shots') {
   }
   const q = (k: number, f: number) => { const a = rows.map((x) => x[k]!).sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * f))]!.toFixed(0); };
   console.log(`runs ${N}  first frame p50 ${q(0, .5)} ms  p95 ${q(0, .95)} ms  | first paint p50 ${q(3, .5)} ms | DOMContentLoaded p50 ${q(1, .5)} ms | html responseEnd p50 ${q(2, .5)} ms`);
+} else if (MODE === 'click') {
+  // Where a click lands on the screen, for a landscape and a portrait screen, fitted and full screen: the canvas box must be exactly the picture.
+  for (const size of ['1280x720', '720x1280']) for (const [w, h] of [[1280, 800], [390, 780]]) {
+    const r = await rig({ size }); const ctx = await browser.newContext({ viewport: { width: w, height: h } }); const p = await ctx.newPage();
+    await p.goto(r.base + '#' + frag(r, { mode: 'control' })); await waitFrame(p); await p.click('[data-act=got-it]');
+    for (const fs of [false, true]) {
+      if (fs) { await p.click('[data-act=fs]'); await p.waitForFunction(() => document.getElementById('root')!.hasAttribute('data-fs')); await p.waitForTimeout(300); }
+      const box = (await p.locator('#screen').boundingBox())!; const [sw, sh] = size.split('x').map(Number) as [number, number];
+      r.host.received.length = 0;
+      const fx = 0.25, fy = 0.75; await p.mouse.move(box.x + box.width * fx, box.y + box.height * fy); await p.mouse.down(); await p.mouse.up(); await p.waitForTimeout(300);
+      const m = r.host.received.map((x: any) => x.mouse_event).filter(Boolean).at(-1) as { x: number; y: number } | undefined;
+      const ratio = (box.width / box.height) / (sw / sh);
+      console.log(`${size} viewport ${w}x${h}${fs ? ' full screen' : ''}: canvas ${box.width.toFixed(0)}x${box.height.toFixed(0)} (aspect vs stream ${ratio.toFixed(3)}), click at 25%/75% reached the screen at ${m ? `${m.x},${m.y} (want ${Math.floor(sw * fx)},${Math.floor(sh * fy)})` : 'nothing'}`);
+      if (fs) { await p.keyboard.press('Escape'); await p.evaluate(() => document.exitFullscreen()); }
+    }
+    await ctx.close(); await r.close();
+  }
 } else if (MODE === 'keys') {
   // Keyboard: every control reachable, a dialog keeps focus inside and returns it, Escape twice leaves the picture, Ctrl+Alt+Del and clipboard only in control.
   const r = await rig(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const p = await ctx.newPage();

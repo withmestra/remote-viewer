@@ -53,10 +53,10 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 
 .v-stage { grid-row: 2; position: relative; display: grid; place-items: center; min-height: 0; padding: 16px; overflow: hidden; }
 .v-stage[data-size="actual"] { place-items: start; overflow: auto; }
-.v-pic { position: relative; width: min(100%, calc((100vh - 190px) * 16 / 9)); line-height: 0; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 18px 50px -20px rgba(0,0,0,.45); background: #000; }
-.v-pic canvas { display: block; width: 100%; height: auto; max-height: calc(100vh - 150px); object-fit: contain; background: #000; touch-action: none; }
+.v-pic { --ar: 1.7778; position: relative; width: min(100%, calc((100vh - 190px) * var(--ar))); line-height: 0; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.2), 0 18px 50px -20px rgba(0,0,0,.45); background: #000; }
+.v-pic canvas { display: block; width: 100%; height: auto; background: #000; touch-action: none; }
 .v-stage[data-size="actual"] .v-pic { width: max-content; max-width: none; }
-.v-stage[data-size="actual"] .v-pic canvas { width: auto; max-height: none; }
+.v-stage[data-size="actual"] .v-pic canvas { width: auto; }
 .v-pic.dim canvas { filter: grayscale(.7) brightness(.55); }
 .v-pic.ctl { outline: 3px solid var(--rv-accent); outline-offset: 3px; }
 .v-over { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; overflow: auto; }
@@ -80,7 +80,7 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .linkbtn { border: 0; background: none; padding: 4px 0; font: inherit; text-decoration: underline; cursor: pointer; }
 .v-fs { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 12px; border-radius: 999px; border: 1px solid var(--rv-line); background: var(--rv-card); box-shadow: var(--rv-shadow); white-space: nowrap; z-index: 2; }
 .v[data-fs] { grid-template-rows: minmax(0, 1fr); } .v[data-fs] .v-bar, .v[data-fs] .v-foot { display: none; }
-.v[data-fs] .v-stage { grid-row: 1; padding: 0; background: #000; } .v[data-fs] .v-pic { width: min(100%, calc(100vh * 16 / 9)); }
+.v[data-fs] .v-stage { grid-row: 1; padding: 0; background: #000; } .v[data-fs] .v-pic { width: min(100%, calc(100vh * var(--ar))); }
 dl.lic { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 12px 0 0; font-size: 14px; } dl.lic dt { color: var(--rv-muted); } dl.lic dd { margin: 0; overflow-wrap: anywhere; }
 .small { font-size: 14px; }
 @media (max-width: 759px) {
@@ -90,7 +90,7 @@ dl.lic { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14p
   #end, #cancel { order: 2; }
   .v-tools { flex: 1 1 100%; min-width: 0; justify-content: space-between; order: 3; gap: 6px; flex-wrap: nowrap; }
   .v-tools .seg button { padding: 0 8px; gap: 4px; } .v-tools .button.icon { min-width: 38px; } .v-q { gap: 4px; } .v-q:not([data-q="good"]) .bars { display: none; }
-  .v-stage { padding: 8px; align-items: start; } .v-pic { width: 100%; margin-top: 8px; }
+  .v-stage { padding: 8px; align-items: start; overflow: auto; } .v-pic { width: 100%; margin-top: 8px; }
   .v-over { align-items: start; padding: 12px 8px; }
   .v-toast { bottom: 12px; width: calc(100% - 16px); }
   .v-card .acts .button { flex: 1 1 auto; }

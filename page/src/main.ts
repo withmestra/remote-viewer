@@ -7,6 +7,8 @@ import { describe, initial, lengthText, type Ending, type Failure, type Model, t
 import { draw, setBack, setHostVersion, type Actions } from './view.js';
 
 const configP: Promise<Config | null> = fetch('config.json').then((r) => (r.ok ? r.json() : null)).then(parseConfig, () => null);
+/** A laptop clock a couple of minutes out must not refuse a good link; the screen enforces the real expiry. */
+const CLOCK_SKEW_MS = 120_000;
 const m: Model = initial();
 let cfg: Config | null = null;
 let session: Session | null = null;
@@ -50,7 +52,7 @@ document.getElementById('pic')!.addEventListener('keydown', (e) => {
 }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && m.licences) actions.licences(false); else if (e.key === 'Escape' && m.endConfirm) actions.keepGoing(); });
 document.addEventListener('fullscreenchange', () => { m.fullscreen = document.fullscreenElement !== null; render(); if (m.fullscreen) (document.getElementById('leave'))?.focus(); });
-for (const ev of ['pointerdown', 'keydown', 'wheel'] as const) document.addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true });
+for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const) document.addEventListener(ev, () => { lastActivity = Date.now(); }, { capture: true, passive: true });
 
 function mapFailure(e: ViewerError): Failure {
   switch (e.code) {
@@ -73,9 +75,10 @@ function tick() {
   if (m.phase !== 'live' || !session) return;
   m.elapsed = (performance.now() - connectedAt) / 1000;
   if (link?.ends !== undefined) m.left = link.ends - Date.now() / 1000;
-  if (link?.limit !== undefined) m.limit = link.limit;
+  if (link?.limit !== undefined) { m.limit = link.limit; if (m.left !== undefined) m.elapsed = Math.max(0, link.limit - m.left); }
   if (m.left !== undefined && m.left <= 0) { m.limitSeconds = link?.limit; finish('limit'); return; }
   if (link?.idle) {
+    m.idleSeconds = link.idle;
     const left = link.idle - (Date.now() - lastActivity) / 1000;
     if (left <= 0) { m.idleSeconds = link.idle; finish('idle'); return; }
     m.idleLeft = left <= 60 ? left : undefined;
@@ -100,7 +103,7 @@ async function start() {
   const relay = pickRelay(cfg, link.relay);
   if (!relay) return fail('relay');
   let info; try { info = parseTicketInfo(link.ticket); } catch { return fail('badlink'); }
-  if (info.expires * 1000 < Date.now()) return fail('expired');
+  if (info.expires * 1000 + CLOCK_SKEW_MS < Date.now()) return fail('expired');
   m.steps.link = performance.now() - bootAt;
   render();
   const mark = (name: StepName, t: number | undefined, origin: number | undefined) => { if (t !== undefined && origin !== undefined && m.steps[name] === undefined) m.steps[name] = t - origin; };
@@ -109,7 +112,6 @@ async function start() {
     session = await connect({
       idUrl: relay.idUrl, relayUrl: relay.relayUrl, serverKey: relay.serverKey, hostId: link.host, hostKey: link.hostKey, ticket: link.ticket, mode: link.mode, canvas,
       handshakeTimeoutMs: link.approval ? Math.ceil((link.approval + 10) / 2) * 1000 : undefined, reconnect: false, signal: abort.signal,
-      onState: (s) => { if (s === 'reconnecting' && m.phase === 'live') { m.reconnecting = { attempt: 1, of: 5, left: 30 }; render(); } else if (s === 'connected' && m.reconnecting) { m.reconnecting = undefined; render(); } },
       onStats: (s) => {
         const t = s.timestamps;
         mark('found', t.t_signed_key, t.t_connect_start); mark('secure', t.t_relay_paired, t.t_connect_start);
@@ -120,6 +122,7 @@ async function start() {
           m.phase = 'live'; connectedAt = performance.now(); m.elapsed = 0; m.hint = m.mode === 'control';
           performance.mark('first-frame');
         }
+        if (s.width && s.height) (document.getElementById('pic') as HTMLElement).style.setProperty('--ar', String(s.width / s.height));
         m.stalled = s.stalled; render();
       },
       onCapabilities: (caps) => { m.viewOnly = link!.mode === 'control' && !caps.input; m.clipboard = caps.clipboard; render(); },

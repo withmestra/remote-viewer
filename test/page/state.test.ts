@@ -47,8 +47,8 @@ describe('page states', () => {
     expect(v.card!.text).toContain('attempt 2 of 5'); expect(v.card!.text).toContain('0:24');
   });
   it('idle warning, then limit warning, in that precedence', () => {
-    expect(view(live({ idleLeft: 52 }), W).toast).toMatchObject({ id: 'idle', action: 'stay', role: 'alert' });
-    const l = view(live({ left: 118 }), W); expect(l.state).toBe('limit'); expect(l.toast!.strong).toBe('2 minutes left.');
+    const i = view(live({ idleLeft: 52, idleSeconds: 600 }), W).toast!; expect(i).toMatchObject({ id: 'idle', action: 'stay', role: 'alert' }); expect(i.text).toContain('No activity for 9 minutes. This ends in 0:52.');
+    const l = view(live({ left: 118 }), W); expect(l.state).toBe('limit'); expect(l.toast!.strong).toBe('2 minutes left.'); expect(l.toast!.text).toContain('Sessions end at 60 minutes.');
     expect(view(live({ left: 40 }), W).toast!.strong).toBe('1 minute left.');
   });
   it('dialogs', () => {

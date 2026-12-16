@@ -21,6 +21,7 @@ export interface Model {
   letGo: boolean;
   clipboard: boolean;
   stalled: boolean;
+  /** Not produced by the page today: a ticket is single use, so a dropped session cannot be re-made. Drawn if a ticket renewal is ever added. */
   reconnecting?: { attempt: number; of: number; left: number };
   elapsed: number; limit?: number; left?: number;
   /** Seconds until this page ends the session for lack of input; present only inside the warning window. */
@@ -61,6 +62,8 @@ const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 /** "10 minutes", "1 minute", "45 seconds". */
 export const spanText = (s?: number) => (s === undefined ? 'a while' : s >= 60 ? plural(Math.round(s / 60), 'minute') : plural(Math.round(s), 'second'));
 
+/** How long nothing has happened, in whole minutes once it is a minute or more. */
+const quiet = (m: Model) => { const s = m.idleSeconds === undefined || m.idleLeft === undefined ? undefined : m.idleSeconds - m.idleLeft; return s === undefined ? 'a while' : s >= 60 ? spanText(Math.floor(s / 60) * 60) : spanText(Math.floor(s)); };
 const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string; back?: boolean; support?: boolean; code?: string }> = {
   declined: () => ({ title: 'The screen said no', text: "Someone at the screen pressed Don't allow. Nothing was shown to you." }),
   noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
@@ -116,8 +119,8 @@ export function describe(m: Model, w: Words): View {
   if (m.endConfirm) { v.state = 'end-confirm'; v.card = { kind: 'end-confirm', id: 'end-confirm', title: 'End this session?', text: 'The picture stops and the notice leaves the screen.', actions: ['keep', 'end'], role: 'dialog' }; return v; }
   if (m.licences) { v.state = 'licences'; v.card = { kind: 'licences', id: 'licences', title: 'Source and licences', actions: ['close'], role: 'dialog' }; return v; }
   const warnLeft = m.left !== undefined && m.left <= 120 && m.left > 0;
-  if (m.idleLeft !== undefined) { v.state = 'idle'; v.toast = { id: 'idle', strong: 'Still there?', text: ` No activity for a while. This ends in ${m1(m.idleLeft)}.`, tone: 'warn', role: 'alert', action: 'stay' }; }
-  else if (warnLeft) { v.state = 'limit'; v.toast = { id: 'limit', strong: `${Math.max(1, Math.ceil(m.left! / 60))} minute${Math.ceil(m.left! / 60) === 1 ? '' : 's'} left.`, text: ' Sessions end at the limit. You can start another straight after.', tone: 'warn', role: 'status' }; }
+  if (m.idleLeft !== undefined) { v.state = 'idle'; v.toast = { id: 'idle', strong: 'Still there?', text: ` No activity for ${quiet(m)}. This ends in ${m1(m.idleLeft)}.`, tone: 'warn', role: 'alert', action: 'stay' }; }
+  else if (warnLeft) { v.state = 'limit'; v.toast = { id: 'limit', strong: `${Math.max(1, Math.ceil(m.left! / 60))} minute${Math.ceil(m.left! / 60) === 1 ? '' : 's'} left.`, text: ` Sessions end at ${spanText(m.limit)}. You can start another straight after.`, tone: 'warn', role: 'status' }; }
   else if (m.stalled) { v.state = 'slow'; v.toast = { id: 'slow', strong: 'Waiting for the screen.', text: ' No data has arrived for a moment. The picture may be old.', tone: 'warn', role: 'status' }; }
   else if (m.hint && control) { v.state = 'control-hint'; v.toast = { id: 'hint', strong: 'You have the mouse and keyboard.', text: ' Anyone at the screen sees what you do. Switch to View to let go. Press Escape twice to leave the picture with the keyboard.', tone: 'info', role: 'status', action: 'got-it' }; }
   if (m.fullscreen) v.state = 'fullscreen';

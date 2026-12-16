@@ -15,6 +15,7 @@ export interface Config {
   relays: RelayEntry[];
   /** The relay used when the link names none (index into relays, default 0). */
   defaultRelay?: number;
+  /** Where the exact source and licences are: addresses on the page's own origin are best (the build writes source/ beside the page). */
   links: { viewerSource: string; viewerLicences: string; hostSource: string; hostLicences: string; support?: string; status?: string };
   /** Origins a link's back address may point to. */
   returnOrigins?: string[];
