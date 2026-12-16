@@ -31,5 +31,5 @@ const web = createServer((q, r) => {
 });
 await new Promise<void>((res) => web.listen(Number(process.env.PORT ?? 8101), '127.0.0.1', () => res()));
 const q = (t: string, extra = '') => `idUrl=${encodeURIComponent(host.idUrl)}&relayUrl=${encodeURIComponent(host.relayUrl)}&hostId=${host.hostId}&serverKey=${encodeURIComponent(host.serverKey)}&kind=ticket${extra}`;
-console.log(JSON.stringify({ page: `http://127.0.0.1:${(web.address() as { port: number }).port}/?${q('')}`, idUrl: host.idUrl, relayUrl: host.relayUrl, hostId: host.hostId, serverKey: host.serverKey,
+console.log(JSON.stringify({ page: `http://127.0.0.1:${(web.address() as { port: number }).port}/?${q('')}`, idUrl: host.idUrl, relayUrl: host.relayUrl, hostId: host.hostId, serverKey: host.serverKey, hostKey: Buffer.from(host.hostSign.publicKey).toString("base64url"),
   tickets: { view: makeTicket({ perms: 1 }), control: makeTicket({ perms: 3 }), controlClipboard: makeTicket({ perms: 3, flags: 1 | 4 }), shellOnlyView: makeTicket({ perms: 1, flags: 4 }) }, password: host.password }));

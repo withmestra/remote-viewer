@@ -2,7 +2,7 @@
 // OPT-IN checks against a real Mestra Remote host through a real relay (not part of `npm test`). Tickets are signed here with a TEST
 // key that only a test build of the host trusts. Never clicks or types: every input is a mouse MOVE.
 //   RH_ID=wss://../ws/id RH_RELAY=wss://../ws/relay RH_KEY=<server key> RH_HOST=<screen id> RH_HOST_KEY=<43 characters, base64url> RH_SEED=<file: signing seed, base64url>
-//   RH_OTHER_SEED=<file> RH_OUT=<dir> node tools/run-host-check.mjs <shot|refusals|viewonly|corners|hold|try|build|first|fps|input|still> [seconds]
+//   RH_OTHER_SEED=<file> RH_OUT=<dir> node tools/run-host-check.mjs <shot|refusals|viewonly|corners|hold|try|build|first|fps|input|still|watch> [seconds]
 // RH_HOST_KEY is read from the host itself over a channel that is not the relay: the viewer refuses anyone who answers with another key.
 import nacl from 'tweetnacl';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -225,6 +225,23 @@ const commands: Record<string, () => Promise<unknown>> = {
       await page.evaluate(() => (window as any).perf.stop()); await close(); await sleep(1000);
     }
     return { n: runs.length, secs, fps: summary(runs.map((r) => r.fps)), kbps: summary(runs.map((r) => r.kbps)), decodeMs: summary(runs.flatMap((r) => r.decode)), maxGapMs: summary(runs.map((r) => r.gap)) };
+  }),
+  /** Watches a view-only session for [seconds] (30) and keeps a picture, in <out>/watch/<epoch ms>.jpg, each time the screen changes: what shows over the Player, and for how long. */
+  watch: () => withPage(async (open) => {
+    const secs = Number(arg ?? '30'), { page, close } = await open(); await start(page, 'view'); console.log(JSON.stringify({ login: Date.now() })); mkdirSync(`${out}/watch`, { recursive: true });
+    const kept: { t: number; diff: number; jpg: string }[] = await page.evaluate((ms) => new Promise<any>((done) => {
+      const from = document.getElementById('screen') as HTMLCanvasElement, c = document.createElement('canvas'), rows: any[] = [], t0 = performance.now(); c.width = 128; c.height = 96;
+      const x = c.getContext('2d', { willReadFrequently: true })!; let last: Uint8ClampedArray | null = null;
+      const tick = () => {
+        x.drawImage(from, 0, 0, 128, 96); const now = x.getImageData(0, 0, 128, 96).data; let sum = 0; if (last) for (let i = 0; i < now.length; i++) sum += Math.abs(now[i]! - last[i]!);
+        const diff = sum / (now.length * 0.75); if ((!last || diff > 0.3) && rows.length < 300) { last = now; rows.push({ t: performance.timeOrigin + performance.now(), diff, jpg: from.toDataURL('image/jpeg', 0.8).split(',')[1] }); }
+        if (performance.now() - t0 < ms) requestAnimationFrame(tick); else done(rows);
+      };
+      tick();
+    }), secs * 1000);
+    for (const k of kept) writeFileSync(`${out}/watch/${Math.round(k.t)}.jpg`, Buffer.from(k.jpg, 'base64'));
+    const st = await page.evaluate(() => (window as any).perf.state()); await page.evaluate(() => (window as any).perf.stop()); await close();
+    return { secs, codec: st.info.codec, open: st.states.at(-1)?.[1], states: st.states.map((x: any[]) => x.slice(1)), pictures: kept.map((k) => [Math.round(k.t), Math.round(k.diff * 10) / 10]) };
   }),
   /** Move sent by a control session to the new position seen by a second, view-only session. Includes the host's own 33 ms polls and the way back. */
   input: async () => {
