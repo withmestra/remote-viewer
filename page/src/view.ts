@@ -5,7 +5,7 @@ import type { Card, Model, View } from './state.js';
 import { DEFAULT_CONFIG, hostBuildFor, type Config, type HostCommit } from './config.js';
 
 export interface Actions {
-  end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; key(k: 'ctrl-alt-del' | 'lock-screen' | 'alt-tab'): void;
+  end(): void; confirmEnd(): void; keepGoing(): void; cancel(): void; mode(m: 'view' | 'control'): void; key(k: 'ctrl-alt-del' | 'alt-tab'): void;
   clipboard(): void; menuClosed(): void; fullscreen(): void; size(): void; gotIt(): void; stay(): void; licences(open: boolean): void; back(): void;
 }
 const $ = (id: string) => document.getElementById(id)!;
@@ -75,7 +75,7 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
       const pop = h('div', { id: 'more', popover: '', class: 'more', role: 'group', 'aria-label': 'More controls' });
       pop.append(btn('size', 'quiet sm', m.actual ? 'Fit to window' : 'Actual size', () => { pop.hidePopover?.(); a.size(); }, m.actual ? 'fit' : 'maximize'));
       if (v.keys) {
-        pop.append(btn('lock-screen', 'quiet sm', 'Lock screen', () => a.key('lock-screen'), 'lock'), btn('alt-tab', 'quiet sm', 'Alt+Tab', () => a.key('alt-tab'), 'keyboard'), btn('ctrl-alt-del', 'quiet sm show-s', 'Ctrl+Alt+Del', () => a.key('ctrl-alt-del'), 'keyboard'));
+        pop.append(btn('alt-tab', 'quiet sm', 'Alt+Tab', () => a.key('alt-tab'), 'keyboard'), btn('ctrl-alt-del', 'quiet sm show-s', 'Ctrl+Alt+Del', () => a.key('ctrl-alt-del'), 'keyboard'));
       }
       if (v.clipboard) pop.append(btn('clipboard', 'quiet sm', 'Send my clipboard', () => { pop.hidePopover?.(); a.clipboard(); }, 'clipboard'));
       pop.addEventListener('toggle', (e) => { if ((e as Event & { newState?: string }).newState === 'closed') queueMicrotask(a.menuClosed); });

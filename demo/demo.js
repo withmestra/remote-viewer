@@ -8,7 +8,6 @@ let session = null, detach = null;
 const showBanner = (b) => { $('banner').dataset.kind = b.kind; $('banner-text').textContent = b.text; $('banner-detail').textContent = b.detail ?? ''; window.__banner = b; };
 $('stop').onclick = () => session?.disconnect();
 $('cad').onclick = () => session?.sendSpecialKey('ctrl-alt-del');
-$('lock').onclick = () => session?.sendSpecialKey('lock-screen');
 $('alttab').onclick = () => session?.sendSpecialKey('alt-tab');
 $('paste').onclick = () => session?.syncClipboard();
 
@@ -29,7 +28,7 @@ async function start(e) {
   };
   try {
     // Buttons work only while the session is live: not while reconnecting, stalled or ended.
-    const tools = (caps, b) => { const live = !b || b.kind === 'controlling'; for (const id of ['cad', 'lock', 'alttab']) $(id).disabled = !(live && caps.input); $('paste').disabled = !(live && caps.clipboard); window.__caps = caps; };
+    const tools = (caps, b) => { const live = !b || b.kind === 'controlling'; for (const id of ['cad', 'alttab']) $(id).disabled = !(live && caps.input); $('paste').disabled = !(live && caps.clipboard); window.__caps = caps; };
     session = await connect({
       idUrl: f.idUrl.value, relayUrl: f.relayUrl.value, hostId: f.hostId.value, serverKey: f.serverKey.value,
       [f.kind.value === 'ticket' ? 'ticket' : 'password']: f.credential.value, mode: f.mode.value, canvas, screenHasInput: f.hasInput.checked,

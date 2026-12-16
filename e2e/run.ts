@@ -402,7 +402,7 @@ if (MODE === 'shots') {
     await p.waitForSelector('[data-act=stay]', { timeout: 6000 }).catch(() => {});
     if (await p.locator('[data-act=stay]').count()) { await p.click('[data-act=stay]'); await check('Stay connected'); } else ok(false, 'C2 the idle warning never showed');
     const openMore = async () => { if (!(await p.locator('#more:popover-open').count())) await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); };
-    for (const act of ['lock-screen', 'alt-tab'] as const) { await openMore(); await p.click(`#more [data-act=${act}]`); await check(act); }
+    for (const act of ['alt-tab'] as const) { await openMore(); await p.click(`#more [data-act=${act}]`); await check(act); }
     await p.click('[data-act=ctrl-alt-del]:visible'); await check('Ctrl+Alt+Del');
     await openMore(); await p.click('#more [data-act=size]'); await check('Actual size'); await openMore(); await p.click('#more [data-act=size]'); await check('Fit to window');
     await openMore(); await p.keyboard.press('Escape'); await check('closing the More menu with Escape');

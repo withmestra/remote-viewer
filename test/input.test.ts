@@ -48,7 +48,6 @@ describe('keys', () => {
   it('special keys are one event each', () => {
     expect(specialKeyMessage('ctrl-alt-del')).toHaveLength(1);
     expect(specialKeyMessage('ctrl-alt-del')[0]!.key_event).toMatchObject({ control_key: hbb.ControlKey.CtrlAltDel, down: true });
-    expect(specialKeyMessage('lock-screen')[0]!.key_event!.control_key).toBe(hbb.ControlKey.LockScreen);
     expect(specialKeyMessage('alt-tab')[0]!.key_event).toMatchObject({ control_key: hbb.ControlKey.Tab, modifiers: [hbb.ControlKey.Alt] });
   });
 });

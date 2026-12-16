@@ -52,14 +52,13 @@ export function keyMessage(i: KeyInput): hbb.IMessage | null {
   return { key_event: { mode: L, down: true, press: true, seq: i.key, modifiers: [] } };
 }
 
-export type SpecialKey = 'ctrl-alt-del' | 'lock-screen' | 'alt-tab' | 'windows' | 'escape';
+export type SpecialKey = 'ctrl-alt-del' | 'alt-tab' | 'windows' | 'escape';
 /** Keys the browser cannot capture or must not: sent as one event, never as a held key. */
 export function specialKeyMessage(k: SpecialKey): hbb.IMessage[] {
   const one = (control_key: number, modifiers: number[] = []): hbb.IMessage => ({ key_event: { mode: L, down: true, press: true, control_key, modifiers } });
   switch (k) {
     // The host runs these on any event for the key, so exactly one event goes out.
     case 'ctrl-alt-del': return [{ key_event: { mode: L, down: true, press: false, control_key: CK.CtrlAltDel, modifiers: [] } }];
-    case 'lock-screen': return [{ key_event: { mode: L, down: true, press: false, control_key: CK.LockScreen, modifiers: [] } }];
     case 'alt-tab': return [one(CK.Tab, [CK.Alt])];
     case 'windows': return [one(CK.Meta)];
     case 'escape': return [one(CK.Escape)];

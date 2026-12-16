@@ -109,7 +109,7 @@ export interface Session {
   stats(): ViewerStats;
   sendMouse(i: MouseInput): boolean;
   sendKey(i: KeyInput): boolean;
-  /** Ctrl+Alt+Del, lock screen and the like. */
+  /** Ctrl+Alt+Del and the like. */
   sendSpecialKey(k: SpecialKey): boolean;
   /** Release every key the screen believes is held (call on blur, hide, and before handing focus elsewhere). */
   releaseKeys(): void;

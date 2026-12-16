@@ -25,7 +25,7 @@ const session = await connect({
 });
 attachCanvasInput(canvas, session);    // optional: pointer, wheel, keys, Ctrl+V clipboard hand-off, release on blur or hide
 session.sendMouse({ type: 'move', x, y }); session.sendKey({ key: 'Enter', code: 'Enter', down: true });
-session.sendSpecialKey('ctrl-alt-del'); // also 'lock-screen', 'alt-tab', 'windows', 'escape'
+session.sendSpecialKey('ctrl-alt-del'); // also 'alt-tab', 'windows', 'escape'
 session.syncClipboard();                // send the local clipboard text (only when the ticket allows the clipboard)
 session.capabilities; session.banner(); // { input, clipboard, file, notice, inputOffReason } and { kind, text, detail }
 session.disconnect();
