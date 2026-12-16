@@ -11,11 +11,11 @@ export const SETTLED = 15;
 /**
  * What a still screen costs, by the host's clock: kbps in each whole second, and from 15 s on how much of it is the picture being sent again to sharpen it.
  * Key frames are counted from 15 s on too: a second viewer joining restarts the encoder, up to twice, which is as it should be.
+ * It counts for `secs` from `began` (this computer's clock), and a second with no frame is a 0: a still screen has many.
  */
-export function traffic(got: Got[]) {
-  const t0 = got[0]?.pts ?? 0, rows = got.map((f, i) => ({ at: (f.pts - t0) / 1000, bytes: f.bytes, key: f.key, again: i > 0 && f.pts - got[i - 1]!.pts >= AGAIN[0] && f.pts - got[i - 1]!.pts < AGAIN[1] }));
-  // The seconds run to the last frame, so quiet seconds after it are not seen here: the notice's clock makes one every second.
-  const secs = Math.floor(rows.at(-1)?.at ?? 0), kbps = (r: typeof rows, s: number) => s > 0 ? Math.round(r.reduce((n, f) => n + f.bytes, 0) * 8 / 1000 / s * 10) / 10 : null;
+export function traffic(got: Got[], began: number, secs: number) {
+  const t0 = got[0] ? got[0].pts - (got[0].t - began) : 0, rows = got.map((f, i) => ({ at: (f.pts - t0) / 1000, bytes: f.bytes, key: f.key, again: i > 0 && f.pts - got[i - 1]!.pts >= AGAIN[0] && f.pts - got[i - 1]!.pts < AGAIN[1] }));
+  const kbps = (r: typeof rows, s: number) => s > 0 ? Math.round(r.reduce((n, f) => n + f.bytes, 0) * 8 / 1000 / s * 10) / 10 : null;
   const late = rows.filter((f) => f.at >= SETTLED && f.at < secs), over = secs - SETTLED, again = late.filter((f) => f.again), other = late.filter((f) => !f.again);
   return {
     perSecondKbps: Array.from({ length: secs }, (_, s) => kbps(rows.filter((f) => f.at >= s && f.at < s + 1), 1)),

@@ -220,7 +220,7 @@ const commands: Record<string, () => Promise<unknown>> = {
       const { page, close } = await open(); await start(page, 'view'); await sleep(2000);
       const m = await page.evaluate(() => (window as any).perf.mark()); const t0 = Date.now(); await sleep(secs * 1000); const dt = (Date.now() - t0) / 1000;
       const f: number[][] = await page.evaluate((k) => (window as any).perf.framesSince(k), m);
-      runs.push({ fps: f.length / dt, kbps: f.reduce((s, x) => s + x[4]!, 0) * 8 / dt / 1000, decode: f.map((x) => x[2]!), gap: Math.max(...f.slice(1).map((x, j) => x[0]! - f[j]![0]!)) });
+      runs.push({ fps: f.length / dt, kbps: f.reduce((s, x) => s + x[4]!, 0) * 8 / dt / 1000, decode: f.map((x) => x[2]!), gap: f.length > 1 ? Math.max(...f.slice(1).map((x, j) => x[0]! - f[j]![0]!)) : secs * 1000 });
       await page.evaluate(() => (window as any).perf.stop()); await close(); await sleep(1000);
     }
     return { n: runs.length, secs, fps: summary(runs.map((r) => r.fps)), kbps: summary(runs.map((r) => r.kbps)), decodeMs: summary(runs.flatMap((r) => r.decode)), maxGapMs: summary(runs.map((r) => r.gap)) };
@@ -240,8 +240,8 @@ const commands: Record<string, () => Promise<unknown>> = {
   },
   /**
    * Step 14a, a still screen, in one codec (H.264 unless RH_CODECS says). The built viewer draws the picture: 4 s after the start, 4 s after the notice
-   * folds and 4 s after a refresh it must be as sharp as it is some seconds later. A raw session beside it counts what the still screen costs (the
-   * notice's clock ticks every second, so it can't be 0) and asks for the refresh, which must bring a key frame. [seconds]: how long to count for.
+   * folds and 4 s after a refresh it must be as sharp as it is some seconds later. A raw session beside it counts what the still screen costs
+   * and asks for the refresh, which must bring a key frame. [seconds]: how long to count for.
    */
   still: async () => {
     const want = codecs ?? ['h264']; if (want.length !== 1) throw new Error('still: one codec');
@@ -262,11 +262,11 @@ const commands: Record<string, () => Promise<unknown>> = {
       }, [a, b]);
       await grab('first'); await till(4000); await grab('start+4'); await till(8500); await grab('start+8.5');
       await till(14500); await grab('fold+4'); await till(Math.max(20, SETTLED + secs + 1) * 1000); await grab('settled');
-      const counted = r.got.slice(from), n = r.got.length, t = Date.now(); r.stream.send(encodeMessage({ misc: { refresh_video: true } }));
+      const counted = r.got.slice(from), n = r.got.length, t = Date.now(), counting = Math.floor((t - t0) / 1000); r.stream.send(encodeMessage({ misc: { refresh_video: true } }));
       await sleep(4000); await grab('refresh+4'); await sleep(5000); await grab('refresh+9');
       const after = r.got.slice(n), keys = after.filter((f) => f.key), res = { codec: v.info.codec, rawCodec: seen(r), closed: r.closed, started: new Date(t0).toISOString(), refreshAsked: new Date(t).toISOString(),
         sharp: { firstAgainstLater: await diff('first', 'start+8.5'), afterStart: await diff('start+4', 'start+8.5'), afterFold: await diff('fold+4', 'settled'), afterRefresh: await diff('refresh+4', 'refresh+9'), refreshAgainstBefore: await diff('refresh+4', 'settled') },
-        refresh: { keyFrames: keys.length, ms: keys[0] ? keys[0].t - t : null, bytes: keys[0]?.bytes ?? null }, traffic: traffic(counted), frames: counted.map((f) => [f.pts - counted[0]!.pts, f.bytes, f.key ? 1 : 0]) };
+        refresh: { keyFrames: keys.length, ms: keys[0] ? keys[0].t - t : null, bytes: keys[0]?.bytes ?? null }, traffic: traffic(counted, t0, counting), frames: counted.map((f) => [f.pts - counted[0]!.pts, f.bytes, f.key ? 1 : 0]) };
       await page.evaluate(() => (window as any).perf.stop()); await close(); return res;
     });
     r.stream.close(); return result;
