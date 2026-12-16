@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Optional helper: wires pointer, wheel and key events on a canvas to a control-mode session.
+import type { Session } from './session.js';
+import { canvasToRemote } from './input.js';
+
+/** `movesOnly` sends pointer moves and nothing else (no buttons, wheel or keys). Returns a detach function. */
+export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, opts: { movesOnly?: boolean } = {}): () => void {
+  let latest: { x: number; y: number } | null = null; let queued = false;
+  const flush = () => { queued = false; if (latest) { session.sendMouse({ type: 'move', ...latest }); latest = null; } };
+  const at = (e: MouseEvent) => canvasToRemote(canvas.getBoundingClientRect(), e.clientX, e.clientY, session.remoteSize());
+  const onMove = (e: PointerEvent) => { const p = at(e); if (!p) return; latest = p; if (!queued) { queued = true; requestAnimationFrame(flush); } };
+  const button = (e: PointerEvent) => (e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left') as 'left' | 'right' | 'middle';
+  const onDown = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'down', button: button(e), ...p }); e.preventDefault(); };
+  const onUp = (e: PointerEvent) => { const p = at(e); if (p) session.sendMouse({ type: 'up', button: button(e), ...p }); e.preventDefault(); };
+  const onWheel = (e: WheelEvent) => { session.sendMouse({ type: 'wheel', x: Math.sign(e.deltaX), y: -Math.sign(e.deltaY) }); e.preventDefault(); };
+  const onKey = (down: boolean) => (e: KeyboardEvent) => { if (session.sendKey({ key: e.key, down, modifiers: [e.ctrlKey && 'Control', e.altKey && 'Alt', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[] })) e.preventDefault(); };
+  const noMenu = (e: Event) => e.preventDefault();
+  const kd = onKey(true), ku = onKey(false);
+  canvas.addEventListener('pointermove', onMove);
+  if (!opts.movesOnly) {
+    canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
+    canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
+  }
+  return () => {
+    canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
+    canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
+  };
+}
