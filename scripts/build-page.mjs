@@ -43,9 +43,10 @@ const extra = arg('--theme-files'); if (extra) for (const f of readdirSync(extra
 // (git archive: no history, no .git), never from a working copy.
 const SOURCE_PATHS = ['LICENSE', 'NOTICE', 'README.md', 'package.json', 'package-lock.json', 'tsconfig.json', 'vitest.config.ts', '.node-version', 'src', 'page', 'scripts', 'proto', 'docs', 'test', 'e2e'];
 /** Fails the build when `repo` (a committed tree) holds anything private. Binary files are skipped. */
-function scanPrivate(repo, paths, label) {
+function scanPrivate(repo, paths, label, skip = []) {
   const hits = [];
   for (const [what, re] of PATTERNS) {
+    if (skip.includes(what)) continue;
     let r = '';
     try { r = execFileSync('git', ['-C', repo, 'grep', ...grepArgs(re), 'HEAD', '--', ...paths], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { if (e.status !== 1) die(`private scan of ${label} could not run (${e.message})`); }
     for (const line of r.split('\n').filter(Boolean)) hits.push(`${what}: ${line.slice(0, 140)}`);
@@ -93,7 +94,9 @@ if (hostRepo) {
   let hostVersion = arg('--host-version');
   if (!hostVersion) { try { hostVersion = /VERSION: &str = "([^"]+)"/.exec(readFileSync(join(hostRepo, 'rustdesk/src/version.rs'), 'utf8'))?.[1]; } catch { /* below */ } }
   if (!hostVersion) die('--host-version is needed: the version the host reports to the viewer');
-  if (!dev) scanPrivate(hostRepo, [], 'the host source archive');
+  // The host source is the upstream project plus ours: upstream's tests and translations are full of example LAN addresses, so addresses are
+  // checked only through the private list (the operator's own ranges); everything else is scanned as for the viewer.
+  if (!dev) scanPrivate(hostRepo, [], 'the host source archive', ['private IPv4 address']);
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;
   if (!dev) archive(hostRepo, [], join(out, 'source', 'host', `${base}.tar.gz`));
