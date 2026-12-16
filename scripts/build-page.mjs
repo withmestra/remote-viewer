@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { join, extname, dirname, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { headersFile, toCaddy, toNetlify } from '../page/headers.mjs';
+import { gitReader, hostDocProblems } from './host-docs.mjs';
 import { releaseConfigProblems } from './test-keys.mjs';
 import { PRIVATE_PATTERNS, denyNames, grepArgs, privateRegExp, requireDenyNames } from './private-scan.mjs';
 
@@ -108,6 +109,9 @@ if (hostRepo) {
   // The host's own deploy/ (its install script, installer spec and installer tests) is source and goes in. Only upstream's test fixtures are left out: they hold made-up
   // TLS keys, are public upstream, and nothing builds or runs the host from them.
   const hostPaths = ['.', ':!**/tests/data/**'];
+  // The licence and source documents must be finished: the signing tool refuses "to be filled in" and "NOT INCLUDED", so the page does not publish them either.
+  const docProblems = hostDocProblems(gitReader(hostRepo));
+  if (docProblems.length) { if (dev || testBuild) console.warn(`WARNING (test build carries on): the host's licence and source documents are not finished:\n  ${docProblems.join('\n  ')}`); else die(`the host's licence and source documents are not finished:\n  ${docProblems.join('\n  ')}`); }
   if (!dev) scanPrivate(hostRepo, hostPaths, 'the host source archive', ['private IPv4 address', 'ssh command or user@host']);
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;
