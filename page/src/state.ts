@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What the page shows, as a pure function of what is known. No DOM here: tests read it, view.ts draws it.
+export type Ending = 'you' | 'screen' | 'idle' | 'limit';
+export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
+export type StepName = 'link' | 'found' | 'secure' | 'picture';
+
+export interface Model {
+  phase: 'connecting' | 'live' | 'ended' | 'failed';
+  /** Milliseconds since the connection started at which each step finished. */
+  steps: Partial<Record<StepName, number>>;
+  /** Seconds left for someone at the screen to press Allow; present while the page waits for them. */
+  approval?: number;
+  /** The wait the screen was given, for the bar that runs down. */
+  approvalTotal?: number;
+  name?: string; org?: string;
+  /** The session's mode: 'control' only when control was granted. */
+  mode: 'view' | 'control';
+  /** Control was asked for but not granted (a viewing-only session). */
+  viewOnly: boolean;
+  /** The person let go of control with the switch. */
+  letGo: boolean;
+  clipboard: boolean;
+  stalled: boolean;
+  reconnecting?: { attempt: number; of: number; left: number };
+  elapsed: number; limit?: number; left?: number;
+  /** Seconds until this page ends the session for lack of input; present only inside the warning window. */
+  idleLeft?: number;
+  hint: boolean; endConfirm: boolean; licences: boolean; fullscreen: boolean; actual: boolean;
+  ending?: Ending; failure?: Failure;
+  /** Support code and clock time for errors. */
+  code?: string; at?: string; summary?: string;
+  idleSeconds?: number; limitSeconds?: number;
+}
+export const initial = (): Model => ({ phase: 'connecting', steps: {}, mode: 'view', viewOnly: false, letGo: false, clipboard: false, stalled: false, elapsed: 0, hint: false, endConfirm: false, licences: false, fullscreen: false, actual: false });
+
+export interface Words { product: string; operator: string }
+export interface Card { kind: 'progress' | 'approval' | 'reconnecting' | 'end-confirm' | 'licences' | 'ended' | 'error'; id: string; title: string; text?: string; steps?: { name: StepName; label: string; state: 'done' | 'now' | 'todo'; ms?: number }[]; progress?: number; code?: string; summary?: string; actions: ('cancel-session' | 'end' | 'keep' | 'close' | 'back' | 'support')[]; role: 'status' | 'alert' | 'dialog' }
+export interface Toast { id: string; text: string; strong: string; tone: 'info' | 'warn'; role: 'status' | 'alert'; action?: 'got-it' | 'stay' }
+export interface View {
+  state: string;
+  /** Top bar: the session controls, only the cancel button while connecting, nothing when there is no session. */
+  bar: 'session' | 'connecting' | 'name' | 'none';
+  mode: 'switch' | 'viewing' | 'none';
+  modePressed: 'view' | 'control';
+  /** Special keys and clipboard are offered only while input is live. */
+  keys: boolean; clipboard: boolean;
+  quality: 'good' | 'slow' | 'none';
+  timer: string;
+  picture: 'none' | 'live' | 'dim';
+  controlFrame: boolean;
+  card: Card | null; toast: Toast | null;
+  fullscreenPill: boolean;
+  /** A control-mode session is capturing keys: the page tells keyboard users how to leave the picture. */
+  capturing: boolean;
+}
+
+export const mmss = (s: number) => { const t = Math.max(0, Math.floor(s)); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
+const m1 = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+export const lengthText = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s` : `${Math.floor(s)} s`);
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+/** "10 minutes", "1 minute", "45 seconds". */
+export const spanText = (s?: number) => (s === undefined ? 'a while' : s >= 60 ? plural(Math.round(s / 60), 'minute') : plural(Math.round(s), 'second'));
+
+const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string; back?: boolean; support?: boolean; code?: string }> = {
+  declined: () => ({ title: 'The screen said no', text: "Someone at the screen pressed Don't allow. Nothing was shown to you." }),
+  noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
+  unreachable: () => ({ title: "The screen didn't answer", text: 'It was online a moment ago, so it may have just dropped off the network. Check its Health, then try again.', code: 'R-104' }),
+  identity: () => ({ title: 'Stopped: this might not be your screen', text: "The screen that answered couldn't prove it is yours, so nothing was connected and nothing was sent. Please tell support.", support: true, code: 'R-201' }),
+  used: () => ({ title: 'This link has been used', text: "Each link opens one session, once, so reloading this page can't bring the session back. Start a new session from the screen's page." }),
+  expired: () => ({ title: 'This link has expired', text: "Links only work for a few minutes after they are made. Start a new session from the screen's page." }),
+  nolink: () => ({ title: 'Nothing to open here', text: "This page opens from a screen's page. Start View or Control there and the session opens in a new tab." }),
+  badlink: () => ({ title: "This link isn't complete", text: "It may have been cut short when it was copied. Start a new session from the screen's page.", code: 'R-001' }),
+  relay: () => ({ title: 'Stopped: unknown connection point', text: "This link names a connection point this page doesn't trust, so nothing was sent. Start a new session from the screen's page.", code: 'R-202' }),
+  browser: () => ({ title: "This browser can't show the picture", text: 'Use a current Chrome, Edge, Safari or Firefox.' }),
+  lost: () => ({ title: 'The connection was lost', text: "The session has ended and is in your history. A link can't be reused, so start a new session from the screen's page.", code: 'R-310' }),
+  config: () => ({ title: 'This page is not set up', text: 'It has no connection point to use. Tell whoever runs it.', code: 'R-002' }),
+  generic: () => ({ title: 'Something went wrong', text: "The session didn't start. Try again from the screen's page.", code: 'R-300' }),
+};
+
+const END: Record<Ending, (m: Model, w: Words) => { title: string; text: string }> = {
+  you: () => ({ title: 'Session ended', text: 'Nobody is connected to the screen now.' }),
+  screen: (_m, w) => ({ title: `Ended at the screen or by ${w.operator}`, text: `Someone at the screen pressed End now, or ${w.operator} ended it. If you still need it, speak to the site first.` }),
+  idle: (m) => ({ title: `Ended after ${spanText(m.idleSeconds)} without activity`, text: "Nothing was lost. Start again from the screen's page." }),
+  limit: (m) => ({ title: `Ended at the ${spanText(m.limitSeconds).replace(/s$/, '')} limit`, text: "You can start another session from the screen's page." }),
+};
+
+export function describe(m: Model, w: Words): View {
+  const base: View = { state: '', bar: 'session', mode: 'none', modePressed: 'view', keys: false, clipboard: false, quality: 'good', timer: '', picture: 'none', controlFrame: false, card: null, toast: null, fullscreenPill: false, capturing: false };
+  if (m.phase === 'failed') {
+    const e = ERR[m.failure ?? 'generic'](m, w);
+    return { ...base, state: `err-${m.failure ?? 'generic'}`, bar: m.name ? 'name' : 'none', card: { kind: 'error', id: 'error', title: e.title, text: e.text, code: e.code ? `Code ${e.code}${m.at ? ` · ${m.at}` : ''}` : undefined, actions: e.support ? ['support', 'back'] : ['back'], role: 'alert' } };
+  }
+  if (m.phase === 'ended') {
+    const e = END[m.ending ?? 'you'](m, w);
+    return { ...base, state: `ended-${m.ending ?? 'you'}`, bar: m.name ? 'name' : 'none', card: { kind: 'ended', id: 'ended', title: e.title, text: e.text, summary: m.summary, actions: ['back'], role: 'status' } };
+  }
+  if (m.phase === 'connecting') {
+    const order: StepName[] = ['link', 'found', 'secure', 'picture'];
+    const labels: Record<StepName, string> = { link: 'Link checked', found: 'Screen found', secure: 'Securing the connection', picture: 'First picture' };
+    const nowIdx = order.findIndex((s) => m.steps[s] === undefined);
+    const steps = order.map((name, i) => ({ name, label: labels[name], state: (m.steps[name] !== undefined ? 'done' : i === nowIdx ? 'now' : 'todo') as 'done' | 'now' | 'todo', ms: m.steps[name] }));
+    const approval = m.approval !== undefined;
+    return { ...base, state: approval ? 'approval' : 'connecting', bar: 'connecting', picture: 'none',
+      card: approval
+        ? { kind: 'approval', id: 'approval', title: 'Waiting for someone at the screen', text: `The screen is asking whether to let you ${m.mode === 'control' ? 'control' : 'view'} it. They have ${m1(m.approval!)} to press Allow.`, progress: m.approvalTotal ? Math.max(0, Math.min(1, m.approval! / m.approvalTotal)) : 1, actions: [], role: 'status' }
+        : { kind: 'progress', id: 'progress', title: 'Connecting…', steps, progress: (steps.filter((s) => s.state === 'done').length + 0.5) / steps.length, actions: [], role: 'status' } };
+  }
+  // live
+  const live = !m.reconnecting;
+  const control = m.mode === 'control' && !m.letGo;
+  const v: View = { ...base, state: m.viewOnly ? 'viewonly' : control ? 'control' : 'view', mode: m.viewOnly || m.mode === 'view' ? 'viewing' : 'switch', modePressed: control ? 'control' : 'view',
+    keys: live && control && !m.stalled, clipboard: live && control && m.clipboard && !m.stalled, quality: m.reconnecting ? 'none' : m.stalled ? 'slow' : 'good',
+    timer: m.limit !== undefined ? `${mmss(m.elapsed)} of ${mmss(m.limit)}` : m.left !== undefined ? `${mmss(m.left)} left` : mmss(m.elapsed),
+    picture: m.reconnecting ? 'dim' : 'live', controlFrame: control && live, capturing: control && live, fullscreenPill: m.fullscreen };
+  if (m.reconnecting) { v.state = 'reconnecting'; v.card = { kind: 'reconnecting', id: 'reconnecting', title: 'Reconnecting…', text: `The connection dropped. Trying again, attempt ${m.reconnecting.attempt} of ${m.reconnecting.of}. Your session is kept for ${m1(m.reconnecting.left)}.`, actions: ['cancel-session'], role: 'status' }; return v; }
+  if (m.endConfirm) { v.state = 'end-confirm'; v.card = { kind: 'end-confirm', id: 'end-confirm', title: 'End this session?', text: 'The picture stops and the notice leaves the screen.', actions: ['keep', 'end'], role: 'dialog' }; return v; }
+  if (m.licences) { v.state = 'licences'; v.card = { kind: 'licences', id: 'licences', title: 'Source and licences', actions: ['close'], role: 'dialog' }; return v; }
+  const warnLeft = m.left !== undefined && m.left <= 120 && m.left > 0;
+  if (m.idleLeft !== undefined) { v.state = 'idle'; v.toast = { id: 'idle', strong: 'Still there?', text: ` No activity for a while. This ends in ${m1(m.idleLeft)}.`, tone: 'warn', role: 'alert', action: 'stay' }; }
+  else if (warnLeft) { v.state = 'limit'; v.toast = { id: 'limit', strong: `${Math.max(1, Math.ceil(m.left! / 60))} minute${Math.ceil(m.left! / 60) === 1 ? '' : 's'} left.`, text: ' Sessions end at the limit. You can start another straight after.', tone: 'warn', role: 'status' }; }
+  else if (m.stalled) { v.state = 'slow'; v.toast = { id: 'slow', strong: 'Waiting for the screen.', text: ' No data has arrived for a moment. The picture may be old.', tone: 'warn', role: 'status' }; }
+  else if (m.hint && control) { v.state = 'control-hint'; v.toast = { id: 'hint', strong: 'You have the mouse and keyboard.', text: ' Anyone at the screen sees what you do. Switch to View to let go. Press Escape twice to leave the picture with the keyboard.', tone: 'info', role: 'status', action: 'got-it' }; }
+  if (m.fullscreen) v.state = 'fullscreen';
+  return v;
+}

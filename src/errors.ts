@@ -6,6 +6,7 @@ export type ViewerErrorCode =
   | 'HOST_OFFLINE'        // hbbs says the host id is unknown or offline
   | 'REFUSED'             // hbbs/hbbr refused (licence key, blacklist, ...)
   | 'IDENTITY_INVALID'    // host key not signed by the pinned server key, or id mismatch
+  | 'HOST_MISMATCH'      // the host's key is not the pinned one the caller gave: stopped before the login, nothing secret was sent
   | 'PROTOCOL'            // malformed or unexpected message
   | 'LIMIT'               // a bounded queue or frame size was exceeded
   | 'LOGIN_FAILED'        // host rejected the credential

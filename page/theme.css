@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: AGPL-3.0-only
+   The viewer's look: colours, fonts, corner radius. Replace this one file to rebrand the page; nothing else holds a colour.
+   See THEMING.md. Dark values apply when the browser asks for a dark colour scheme. */
+:root {
+  color-scheme: light dark;
+  --rv-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --rv-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --rv-radius: 10px; --rv-radius-card: 16px;
+  --rv-bg: #eceff1; --rv-card: #ffffff; --rv-paper: #ffffff;
+  --rv-ink: #14181c; --rv-ink-2: #363e45; --rv-muted: #555f68;
+  --rv-line: #dde1e5; --rv-line-2: #c4cad0; --rv-edge: #aab2ba; --rv-sunk: #e3e7ea;
+  --rv-accent: #2457c5; --rv-on-accent: #ffffff;
+  --rv-ok: #17703f; --rv-ok-bg: #e3f1e8;
+  --rv-warn: #865606; --rv-warn-bg: #faf0db; --rv-warn-line: #e3c98f; --rv-warn-dot: #d79a2b;
+  --rv-bad: #ae3427; --rv-bad-bg: #fbe8e4; --rv-bad-line: #e8b4ab;
+  --rv-shadow: 0 8px 24px rgba(10, 20, 30, .14), 0 1px 2px rgba(10, 20, 30, .08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --rv-bg: #0b0e11; --rv-card: #14191e; --rv-paper: #0b0e11;
+    --rv-ink: #e6e9ec; --rv-ink-2: #c0c6cc; --rv-muted: #98a2ab;
+    --rv-line: #222a31; --rv-line-2: #3a4651; --rv-edge: #55626e; --rv-sunk: #1b2127;
+    --rv-accent: #7aa5ff; --rv-on-accent: #0b0e11;
+    --rv-ok: #7fd08f; --rv-ok-bg: #16261b;
+    --rv-warn: #e2a33b; --rv-warn-bg: #262011; --rv-warn-line: #5b4717; --rv-warn-dot: #e2a33b;
+    --rv-bad: #f0988a; --rv-bad-bg: #2a1a17; --rv-bad-line: #6b3a32;
+    --rv-shadow: 0 8px 24px rgba(0, 0, 0, .5), 0 1px 2px rgba(0, 0, 0, .4);
+  }
+}

@@ -16,5 +16,7 @@ Protocol definitions, copied unchanged into proto/ (AGPL-3.0, RustDesk):
   proto/rendezvous.proto  <- rustdesk/hbb_common protos/rendezvous.proto (commit 4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae)
 src/proto.js and src/proto.d.ts are generated from them by scripts/gen-proto.mjs.
 
+The hosted page (page/) is original to this project. Its icons are Lucide (ISC licence, https://lucide.dev), inlined in page/src/icons.ts.
+
 Third-party packages: tweetnacl (public domain), @noble/hashes (MIT), protobufjs (BSD-3-Clause), fzstd (MIT; decompresses the clipboard text a screen may send compressed).
 "RustDesk" is a trademark of its owners; this project is independent and not affiliated.

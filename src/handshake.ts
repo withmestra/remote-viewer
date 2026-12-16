@@ -14,6 +14,8 @@ import { buildSupportedDecoding, type CodecSupport } from './codecs.js';
 export type Mode = 'view' | 'control';
 export interface HandshakeInput {
   idUrl: string; relayUrl: string; hostId: string; serverKey: string;
+  /** The host's own ed25519 public key (base64 or base64url, 32 bytes) when the caller knows it: any other host is refused before anything secret is sent. */
+  hostKey?: string;
   /** A password (put through loginHash) or a session ticket (its text goes in LoginRequest.password as raw ASCII). */
   credential: string;
   credentialKind?: 'password' | 'ticket';
@@ -65,6 +67,12 @@ export function buildLoginRequest(i: { hostId: string; credential: string; crede
   };
 }
 
+function sameKey(pk: Uint8Array, text: string): boolean {
+  let want: Uint8Array;
+  try { want = decodeBase64(text.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(text.length / 4) * 4, '=')); } catch { return false; }
+  return want.length === pk.length && want.every((b, i) => b === pk[i]);
+}
+
 export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
   const T = inp.timeoutMs ?? 10_000;
   const serverPk = decodeBase64(inp.serverKey);
@@ -94,6 +102,7 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
     if (rr.refuse_reason) throw new ViewerError('REFUSED', `relay refused: ${rr.refuse_reason}`);
     if (!rr.pk?.length) throw new ViewerError('IDENTITY_INVALID', 'the relay did not provide a signed host key');
     const hostSign = openSignedIdPk(rr.pk, serverPk, inp.hostId, 'host key');
+    if (inp.hostKey !== undefined && !sameKey(hostSign.pk, inp.hostKey)) throw new ViewerError('HOST_MISMATCH', 'the screen that answered is not the one this link was made for');
     inp.mark('signed_key');
     id.close();
 

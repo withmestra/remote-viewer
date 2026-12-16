@@ -2,3 +2,5 @@ node_modules
 dist
 .scratch
 *.log
+dist-page
+dist-mestra

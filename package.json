@@ -12,7 +12,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "demo": "node demo/serve.mjs",
-    "integration": "node tools/run-integration.mjs"
+    "integration": "node tools/run-integration.mjs",
+    "page": "node scripts/build-page.mjs",
+    "e2e:shots": "node e2e/run.mjs shots",
+    "e2e:perf": "node e2e/run.mjs perf"
   },
   "dependencies": {
     "@noble/hashes": "^2.5.0",

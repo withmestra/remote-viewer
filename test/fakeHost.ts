@@ -26,6 +26,10 @@ export class FakeHost {
   /** Tickets this host will accept, each once. */
   tickets = new Set<string>();
   ticketLogins: string[] = [];
+  /** Someone at the screen takes this long to press Allow (the login answer is held back). */
+  loginDelayMs = 0;
+  /** When set, the login is answered with this error text instead (for example 'No permission' for Don't allow). */
+  loginRefusal = '';
   /** When set, the host answers refresh_video only with this many frames (0 = never answers, like a frozen link). */
   refreshAnswers = Infinity;
   live = new Set<(m: hbb.IMessage) => void>();
@@ -93,8 +97,10 @@ export class FakeHost {
         stage = 'login'; return send({ hash });
       }
       if (stage === 'login' && m.login_request) {
-        this.logins.push(m.login_request); this.loginCount++;
-        const pw = Buffer.from(m.login_request.password ?? []);
+        const lr = m.login_request; this.logins.push(lr); this.loginCount++;
+        const answer = () => {
+        if (this.loginRefusal) return send({ login_response: { error: this.loginRefusal } });
+        const pw = Buffer.from(lr.password ?? []);
         if (pw.length === 195 || pw.length === 196) {
           // Ticket login, as the real screen does it: the raw text, accepted once.
           const text = pw.toString('ascii');
@@ -107,6 +113,8 @@ export class FakeHost {
         send({ login_response: { peer_info: { username: 'mestra', hostname: 'fake', platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
         stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
         if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
+        };
+        if (this.loginDelayMs > 0) setTimeout(answer, this.loginDelayMs); else answer();
         return;
       }
       if (stage === 'live') {

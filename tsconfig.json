@@ -5,5 +5,5 @@
     "strict": true, "noEmit": true, "skipLibCheck": true, "allowJs": false,
     "allowImportingTsExtensions": true, "noUncheckedIndexedAccess": false
   },
-  "include": ["src", "test", "demo", "scripts/*.ts", "tools"]
+  "include": ["src", "test", "demo", "page/src", "scripts/*.ts", "tools"]
 }

@@ -1,0 +1,14 @@
+{
+  "product": "Remote viewer",
+  "operator": "the service",
+  "relays": [
+    { "idUrl": "wss://relay.example.org/ws/id", "relayUrl": "wss://relay.example.org/ws/relay", "serverKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
+  ],
+  "returnOrigins": [],
+  "links": {
+    "viewerSource": "https://example.org/source/viewer",
+    "viewerLicences": "https://example.org/source/viewer/licences",
+    "hostSource": "https://example.org/source/host",
+    "hostLicences": "https://example.org/source/host/licences"
+  }
+}

@@ -49,6 +49,10 @@ export interface ConnectOptions {
   idUrl: string; relayUrl: string; hostId: string;
   /** hbbs public key (base64, 32 bytes): the host's signed key is verified against it. */
   serverKey: string;
+  /** The host's own ed25519 public key (base64 or base64url): a different host is refused with HOST_MISMATCH before the credential is sent. */
+  hostKey?: string;
+  /** Base wait for each handshake step in ms (default 10 000; the login waits twice this, so a screen that asks someone to press Allow can be waited for). */
+  handshakeTimeoutMs?: number;
   /**
    * A session ticket: sent as itself in the login, its permission bits read to choose the controls.
    * A function is called again on every reconnect (tickets are single use); a plain string means no reconnect.
@@ -208,7 +212,7 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     refreshCaps();
     const mark = (name: 'ws_open' | 'signed_key' | 'relay_paired' | 'login') => { stats.timestamps[`t_${name}`] = performance.now(); emit(); };
     const loginMode = effectiveMode();
-    const hp = handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, credential, credentialKind, clipboard: caps.clipboard, fileTransfer: caps.file, mode: loginMode, codecs, fps, quality: o.quality, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
+    const hp = handshake({ idUrl: o.idUrl, relayUrl: o.relayUrl, hostId: o.hostId, serverKey: o.serverKey, hostKey: o.hostKey, timeoutMs: o.handshakeTimeoutMs, credential, credentialKind, clipboard: caps.clipboard, fileTransfer: caps.file, mode: loginMode, codecs, fps, quality: o.quality, signal: ctl.signal, WebSocketImpl: o.WebSocketImpl, mark });
     const makePipeline = (cs: CodecSupport): VideoPipeline => new VideoPipeline(deps, cs, {
       requestRefresh: () => { try { stream?.send(encodeMessage({ misc: { refresh_video: true } })); } catch { /* closing */ } },
       onFrame: (f) => {
