@@ -9,8 +9,10 @@ export const PRIVATE_PATTERNS = [
   ['private key block', String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----`],
   ['ssh host alias', String.raw`HostKeyAlias`],
 ];
-/** The `git grep -E` arguments for one pattern. */
-export const grepArgs = (re) => ['-I', '-n', '-E', '-e', re];
+/** The `git grep -E` arguments for one pattern. Case-insensitive: the private list names a machine once, and any spelling of it must be caught. */
+export const grepArgs = (re) => ['-I', '-n', '-i', '-E', '-e', re];
+/** The same rule for text held in memory (the served files). */
+export const privateRegExp = (re) => new RegExp(re, 'mi');
 
 /** Names of internal machines, users and key files are not written in this public repo: they come from a private list, one regular expression per line
  *  (`--deny-names file` or the PRIVATE_DENY_NAMES environment variable), and the build fails on any of them. */

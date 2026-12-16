@@ -12,7 +12,7 @@ import { join, extname, dirname, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { headersFile, toCaddy, toNetlify } from '../page/headers.mjs';
 import { releaseConfigProblems } from './test-keys.mjs';
-import { PRIVATE_PATTERNS, denyNames, grepArgs, requireDenyNames } from './private-scan.mjs';
+import { PRIVATE_PATTERNS, denyNames, grepArgs, privateRegExp, requireDenyNames } from './private-scan.mjs';
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const flag = (k) => process.argv.includes(k);
@@ -128,7 +128,7 @@ writeFileSync(join(out, 'headers.json'), `${JSON.stringify(hf, null, 2)}\n`); wr
 // The served files themselves carry nothing private either.
 for (const f of readdirSync(out)) if (['.json', '.html', '.css', '.js', '.svg', '.txt'].includes(extname(f))) {
   const t = readFileSync(join(out, f), 'utf8');
-  for (const [what, re] of PATTERNS) if (new RegExp(re, 'm').test(t)) die(`${f} holds private details (${what})`);
+  for (const [what, re] of PATTERNS) if (privateRegExp(re).test(t)) die(`${f} holds private details (${what})`);
 }
 if (dev || testBuild || me.dirty) console.log('TEST BUILD, not for release: the page says so, and its version ends -dev or -test.');
 console.log(`${out}/viewer.js ${js.length} bytes, ${gzipSync(js).length} gzipped; total gz ${['viewer.js', 'viewer.css', 'theme.css', 'index.html', 'config.json'].reduce((n, f) => n + gzipSync(readFileSync(join(out, f))).length, 0)}${dev ? ' (dev build: no source archive)' : `; source ${me.short}`}`);

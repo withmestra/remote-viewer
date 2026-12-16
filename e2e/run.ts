@@ -432,7 +432,7 @@ if (MODE === 'shots') {
   } catch (e) { ok(false, `N2 threw: ${(e as Error).message.split('\n')[0]}`); }
 
   // The relay's "too many requests" (text, failure 0) is its own message, not "the screen didn't answer"; one request only, nothing retried.
-  for (const [mode, want, label] of [['busy', /Too many tries[\s\S]*isn't offline[\s\S]*R-105/, 'too many requests'], ['offline', /The screen didn't answer[\s\S]*R-104/, 'a screen that is offline']] as const) {
+  for (const [mode, want, label] of [['busy', /Please wait a minute[\s\S]*too many attempts to connect[\s\S]*R-105/, 'too many requests'], ['offline', /The screen didn't answer[\s\S]*R-104/, 'a screen that is offline']] as const) {
     try {
       const r = await rig(); r.host.mode = mode; const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitState(p, mode === 'busy' ? 'err-busy' : 'err-unreachable', 8000);
       const t = (await p.locator('#card').textContent()) ?? ''; ok(want.test(t), `relay refusal: ${label} says the right thing`);

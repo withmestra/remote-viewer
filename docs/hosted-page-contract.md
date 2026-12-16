@@ -112,7 +112,7 @@ archive holds a private address, ssh detail, key file or any name on the operato
 | the screen refused permission | "The screen did not allow it" |
 | `approval` wait runs out | "Nobody answered at the screen" |
 | host or relay unreachable / offline | "The screen didn't answer" (R-104) |
-| the relay refuses for too many requests in a minute (a text reason, failure number 0) | "Too many tries" (R-105): the screen is not offline; wait a minute and start a new session; never retried by the page |
+| the relay refuses for too many requests in a minute (a text reason, failure number 0) | "Please wait a minute" (R-105): too many attempts to connect in the last minute, perhaps by someone else; wait a minute and start a new session from the screen's page; never retried by the page |
 | the host ends the session | "Ended at the screen or by <operator>", with the reason the screen gave; a host "Timeout" reads "The screen lost contact with you" |
 | the link is not signed (and the config does not allow test links) | "This link isn't signed" (R-205) |
 | the signature, origin or ticket binding fails | "Stopped: this link can't be trusted" (R-204), nothing connected |

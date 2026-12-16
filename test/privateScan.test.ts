@@ -46,6 +46,23 @@ describe('a release build needs the private list', () => {
   });
 });
 
+describe('the private list matches in any letter case', () => {
+  const lab = ['Lab', 'Box', '7'].join('-'); // the list says Lab-Box-7; text and files say lab-box-7 or LAB-BOX-7
+  it('git grep finds a lower-case and an upper-case spelling of a listed name', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'case-')); const git = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8' });
+    git('init', '-q'); writeFileSync(join(dir, 'a.txt'), `connect to ${lab.toLowerCase()} now\n`); writeFileSync(join(dir, 'b.txt'), `${lab.toUpperCase()}\n`);
+    git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.org', 'commit', '-qm', 'x');
+    const out = git('grep', ...(grepArgs as (r: string) => string[])(lab), 'HEAD');
+    expect(out).toContain('a.txt'); expect(out).toContain('b.txt');
+  });
+  it('the served-file check uses the same rule', async () => {
+    // @ts-expect-error plain .mjs
+    const { privateRegExp } = await import('../scripts/private-scan.mjs');
+    expect(privateRegExp(lab).test(`see ${lab.toLowerCase()}`)).toBe(true); expect(privateRegExp(lab).test('nothing here')).toBe(false);
+  });
+});
+
 describe('the tracked source', () => {
   it('holds none of it (what build-page.mjs would archive)', () => {
     const found: string[] = [];
