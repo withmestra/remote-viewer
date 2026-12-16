@@ -32,6 +32,13 @@ describe('connect against the fake host', () => {
     expect(s.remoteSize()).toEqual({ width: 64, height: 48 });
     expect(o.states).toEqual(['connecting', 'connected']);
   });
+  it('names the codec the host actually sends, not the one asked for first', async () => {
+    const s = await go(opts()); await waitFor(() => s.stats().frames === 1);
+    expect(s.stats().codecString).toMatch(/^avc1/);
+    host.pushVideo('vp9s', [{ data: new Uint8Array([1]), key: true, pts: 2 }]);
+    await waitFor(() => s.stats().frames === 2);
+    expect(s.stats()).toMatchObject({ codec: 'vp9', codecString: expect.stringMatching(/^vp09/) });
+  });
   it('exposes ordered timestamps for the performance harness', async () => {
     const o = opts(); const s = await go(o);
     await waitFor(() => s.stats().timestamps.t_first_frame !== undefined);

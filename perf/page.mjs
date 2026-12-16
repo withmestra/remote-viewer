@@ -13,7 +13,7 @@ window.perf = {
     tImport = now();
     let firstResolve; const first = new Promise((r) => { firstResolve = r; });
     session = await connect({
-      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, password: cfg.password, mode: cfg.mode,
+      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, password: cfg.password, ticket: cfg.ticket, mode: cfg.mode,
       canvas: document.getElementById('screen'),
       onState: (s, e) => { states.push([now(), s, e?.code]); },
       onStats: (s) => {
