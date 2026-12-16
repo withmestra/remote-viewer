@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Connect flow: hbbs /ws/id (force-relay PunchHoleRequest) -> hbbr /ws/relay -> SignedId -> PublicKey
+// -> Hash -> LoginRequest -> LoginResponse. Port of the reference client's directWss/relay.ts
+// (AGPL-3.0-only, see NOTICE) plus the force-relay PunchHoleRequest: stock hbbs only returns the
+// host's signed key on that path. Unsigned or mismatching peers are refused, never downgraded.
+import { hbb } from './proto.js';
+import { ViewerError } from './errors.js';
+import { WsStream, type WebSocketCtor } from './stream.js';
+import { createSealedSymmetricKey, decodeBase64, kxVersionFor, loginHash, openSignedIdPk } from './crypto.js';
+import { decodeMessage, decodeRendezvous, encodeMessage, encodeRendezvous } from './framing.js';
+import { buildSupportedDecoding, type CodecSupport } from './codecs.js';
+
+export type Mode = 'view' | 'control';
+export interface HandshakeInput {
+  idUrl: string; relayUrl: string; hostId: string; serverKey: string;
+  /** Opaque string put through loginHash. Today a password; later a signed ticket. */
+  credential: string;
+  mode: Mode;
+  codecs: Promise<CodecSupport>;
+  fps: number;
+  signal?: AbortSignal;
+  WebSocketImpl?: WebSocketCtor;
+  mark: (name: 'ws_open' | 'signed_key' | 'relay_paired' | 'login') => void;
+  timeoutMs?: number;
+}
+export interface HandshakeResult { stream: WsStream; peerInfo: hbb.IPeerInfo; codecs: CodecSupport }
+
+const VERSION = '1.5.5';
+export const CLIENT_NAME = 'mestra-remote-viewer';
+
+export function mapLoginError(text: string): ViewerError {
+  if (/wrong password|too many|password/i.test(text)) return new ViewerError('LOGIN_FAILED', 'the host rejected the credential');
+  if (/permission/i.test(text)) return new ViewerError('NO_PERMISSION', `host refused: ${text}`);
+  return new ViewerError('REFUSED', `host refused: ${text}`);
+}
+
+/** The one place the credential becomes a LoginRequest, so a ticket format only changes this. */
+export function buildLoginRequest(i: { hostId: string; credential: string; mode: Mode; fps: number; hash: { salt: string; challenge: string }; codecs: CodecSupport }): hbb.ILoginRequest {
+  const O = hbb.OptionMessage.BoolOption;
+  return {
+    username: i.hostId,
+    password: loginHash(i.credential, i.hash.salt, i.hash.challenge),
+    my_id: CLIENT_NAME,
+    my_name: CLIENT_NAME,
+    my_platform: 'Web',
+    version: VERSION,
+    option: {
+      image_quality: hbb.ImageQuality.Balanced,
+      supported_decoding: buildSupportedDecoding(i.codecs),
+      custom_fps: i.fps,
+      // View mode asks the host itself to ignore input (peer_keyboard_enabled gates mouse and keys).
+      disable_keyboard: i.mode === 'view' ? O.Yes : O.NotSet,
+      disable_audio: O.Yes, disable_clipboard: O.Yes, enable_file_transfer: O.No, disable_camera: O.Yes,
+    },
+  };
+}
+
+export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
+  const T = inp.timeoutMs ?? 10_000;
+  const serverPk = decodeBase64(inp.serverKey);
+  if (serverPk.length !== 32) throw new ViewerError('IDENTITY_INVALID', 'serverKey must be a 32-byte ed25519 key (base64)');
+  const ctor = inp.WebSocketImpl;
+  const opened: WsStream[] = [];
+  const open = async (url: string) => { const s = await WsStream.open(url, T, inp.signal, ctor); opened.push(s); return s; };
+  // The slow parts run at once: both sockets and the codec probe. hbbr waits up to 30 s for its first
+  // message, so the relay socket can be open and idle before hbbs has an answer.
+  const idP = open(inp.idUrl); const relayP = open(inp.relayUrl);
+  idP.catch(() => {}); relayP.catch(() => {});
+  try {
+    const [id, codecs] = await Promise.all([idP, inp.codecs]); // NO_DECODER: nothing was sent to anyone
+    inp.mark('ws_open');
+    id.send(encodeRendezvous({ punch_hole_request: { id: inp.hostId, nat_type: hbb.NatType.SYMMETRIC, licence_key: inp.serverKey, conn_type: hbb.ConnType.DEFAULT_CONN, version: VERSION, force_relay: true } }));
+    let rr: hbb.IRelayResponse | undefined;
+    const deadline = Date.now() + T;
+    while (!rr) {
+      const m = decodeRendezvous(await id.next(Math.max(50, deadline - Date.now())));
+      if (m.punch_hole_response) {
+        const p = m.punch_hole_response, F = hbb.PunchHoleResponse.Failure;
+        if (p.failure === F.ID_NOT_EXIST || p.failure === F.OFFLINE) throw new ViewerError('HOST_OFFLINE', 'the host is offline or unknown');
+        if (p.failure === F.LICENSE_MISMATCH || p.failure === F.LICENSE_OVERUSE) throw new ViewerError('REFUSED', 'the relay refused the licence key');
+        if (p.other_failure) throw new ViewerError('REFUSED', `relay refused: ${p.other_failure}`);
+      } else if (m.relay_response) rr = m.relay_response;
+    }
+    if (rr.refuse_reason) throw new ViewerError('REFUSED', `relay refused: ${rr.refuse_reason}`);
+    if (!rr.pk?.length) throw new ViewerError('IDENTITY_INVALID', 'the relay did not provide a signed host key');
+    const hostSign = openSignedIdPk(rr.pk, serverPk, inp.hostId, 'host key');
+    inp.mark('signed_key');
+    id.close();
+
+    const relay = await relayP;
+    relay.send(encodeRendezvous({ request_relay: { id: inp.hostId, uuid: rr.uuid, licence_key: inp.serverKey, conn_type: hbb.ConnType.DEFAULT_CONN } }));
+    const first = decodeMessage(await relay.next(T));
+    if (!first.signed_id?.id?.length) throw new ViewerError('IDENTITY_INVALID', 'the host did not send a signed identity');
+    const host = openSignedIdPk(first.signed_id.id, hostSign.pk, inp.hostId, 'host identity');
+    const { asymmetric, symmetric, key } = createSealedSymmetricKey(host.pk);
+    const picked = kxVersionFor(host.kxVersion);
+    relay.send(encodeMessage({ public_key: { asymmetric_value: asymmetric, symmetric_value: symmetric, kx_version: picked } }));
+    relay.setKey(key, true, { initiatorPk: asymmetric, responderPk: host.pk, advertised: host.kxVersion, picked });
+    inp.mark('relay_paired');
+
+    let hash: hbb.IHash | undefined;
+    while (!hash) { const m = decodeMessage(await relay.next(T)); if (m.hash) hash = m.hash; else if (m.test_delay) relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); }
+    relay.send(encodeMessage({ login_request: buildLoginRequest({ hostId: inp.hostId, credential: inp.credential, mode: inp.mode, fps: inp.fps, hash: { salt: hash.salt ?? "", challenge: hash.challenge ?? "" }, codecs }) }));
+    for (;;) {
+      const m = decodeMessage(await relay.next(T * 2));
+      if (m.test_delay) { relay.send(encodeMessage({ test_delay: { time: m.test_delay.time } })); continue; }
+      if (m.misc?.close_reason) throw mapLoginError(m.misc.close_reason);
+      const lr = m.login_response;
+      if (lr?.error) throw mapLoginError(lr.error);
+      const pi = lr?.peer_info ?? m.peer_info;
+      if (pi) { inp.mark('login'); return { stream: relay, peerInfo: pi, codecs }; }
+    }
+  } catch (e) {
+    for (const s of opened) s.close();
+    if (e instanceof ViewerError) throw e;
+    throw new ViewerError('PROTOCOL', 'handshake failed');
+  }
+}
