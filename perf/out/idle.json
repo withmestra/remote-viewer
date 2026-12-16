@@ -1,0 +1,65 @@
+{
+ "started": "2026-12-16T03:26:11.567Z",
+ "ended": "2026-12-16T03:27:14.734Z",
+ "samples": 60,
+ "info": {
+  "cpu": "\r\r\n\r\r\nName=Intel(R) Core(TM) i5-7260U CPU @ 2.20GHz\r\r\nNumberOfLogicalProcessors=4\r\r\n\r\r\n\r\r\n\r\r\n",
+  "model": "\r\r\n\r\r\nManufacturer=Intel Corporation\r\r\nModel=NUC7i5BNH\r\r\nTotalPhysicalMemory=8474267648\r\r\n\r\r\n\r\r\n\r\r\n",
+  "os": "\r\r\n\r\r\nCaption=Microsoft Windows 10 IoT Enterprise LTSC\r\r\nFreePhysicalMemory=5840464\r\r\nVersion=10.0.19044\r\r\n\r\r\n\r\r\n\r\r\n",
+  "tasklist": "\"Image Name\",\"PID\",\"Session Name\",\"Session#\",\"Mem Usage\"\r\n\"rustdesk.exe\",\"4388\",\"Services\",\"0\",\"16,456 K\"\r\n\"rustdesk.exe\",\"6924\",\"Console\",\"2\",\"56,540 K\"\r\n\"rustdesk.exe\",\"4784\",\"Services\",\"0\",\"2,232 K\"\r\n"
+ },
+ "perCounter": {
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#2)\\% Processor Time": {
+   "n": 60,
+   "p50": 0,
+   "p95": 0,
+   "max": 0
+  },
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#1)\\% Processor Time": {
+   "n": 60,
+   "p50": 0,
+   "p95": 1.6314682999999957,
+   "max": 3.11219
+  },
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk)\\% Processor Time": {
+   "n": 60,
+   "p50": 0,
+   "p95": 1.55233265,
+   "max": 3.088474
+  },
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#2)\\Working Set - Private": {
+   "n": 60,
+   "p50": 1236992,
+   "p95": 1236992,
+   "max": 1236992
+  },
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#1)\\Working Set - Private": {
+   "n": 60,
+   "p50": 27672576,
+   "p95": 27672576,
+   "max": 27672576
+  },
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk)\\Working Set - Private": {
+   "n": 60,
+   "p50": 2031616,
+   "p95": 2031616,
+   "max": 2031616
+  },
+  "\\\\CER-BROADSIGN-T\\Processor(_Total)\\% Processor Time": {
+   "n": 60,
+   "p50": 1.869892,
+   "p95": 39.3008671,
+   "max": 53.196002
+  }
+ },
+ "rawHead": [
+  "(PDH-CSV 4.0)",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#2)\\% Processor Time",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#1)\\% Processor Time",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk)\\% Processor Time",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#2)\\Working Set - Private",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk#1)\\Working Set - Private",
+  "\\\\CER-BROADSIGN-T\\Process(rustdesk)\\Working Set - Private",
+  "\\\\CER-BROADSIGN-T\\Processor(_Total)\\% Processor Time"
+ ]
+}

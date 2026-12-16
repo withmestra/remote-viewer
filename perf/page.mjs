@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Page side of the perf harness: loads the viewer bundle on demand, as a closed app would, and records everything.
+// All times are epoch ms (performance.timeOrigin + performance.now()) so Node on the same machine can compare them.
+const now = () => performance.timeOrigin + performance.now();
+let session = null, frames = [], ts = {}, info = {}, errors = [], states = [], tImport = 0, tCall = 0;
+
+window.perf = {
+  /** Start a session. Resolves with the first-frame timing, or rejects with the viewer's error code. */
+  async start(cfg) {
+    frames = []; ts = {}; info = {}; errors = []; states = [];
+    tCall = now();                                   // the "click on Start"
+    const { connect } = await import('/remote-viewer.js');
+    tImport = now();
+    let firstResolve; const first = new Promise((r) => { firstResolve = r; });
+    session = await connect({
+      idUrl: cfg.idUrl, relayUrl: cfg.relayUrl, hostId: cfg.hostId, serverKey: cfg.serverKey, ticket: cfg.password, mode: cfg.mode,
+      canvas: document.getElementById('screen'),
+      onState: (s, e) => { states.push([now(), s, e?.code]); },
+      onStats: (s) => {
+        ts = s.timestamps; info = { codec: s.codec, codecString: s.codecString, width: s.width, height: s.height, timeOrigin: s.timeOrigin };
+        if (s.frame) { frames.push([now(), s.bytes, s.frame.decodeMs, s.frame.key ? 1 : 0, s.frame.bytes]); if (frames.length === 1) firstResolve(); }
+      },
+    });
+    await Promise.race([first, session.closed.then((e) => { throw e ?? new Error('closed'); })]);
+    const o = info.timeOrigin;
+    return { tCall, tImport, importMs: tImport - tCall, tFirstFrame: frames[0][0], clickToFirstFrame: frames[0][0] - tCall,
+      stages: Object.fromEntries(Object.entries(ts).map(([k, v]) => [k, o + v - tCall])), info };
+  },
+  /** One mouse move; returns the epoch ms just before it was handed to the viewer. */
+  move(x, y) { const t = now(); const ok = session.sendMouse({ type: 'move', x, y }); return ok ? t : null; },
+  size() { return session.remoteSize(); },
+  /** Sweep the cursor in a smooth loop for ms (moves only). */
+  sweep(ms) {
+    const { width: w, height: h } = session.remoteSize(); const t0 = performance.now();
+    return new Promise((res) => { const id = setInterval(() => {
+      const t = (performance.now() - t0) / 1000;
+      session.sendMouse({ type: 'move', x: Math.round(w * (0.5 + 0.4 * Math.sin(t * 1.3))), y: Math.round(h * (0.5 + 0.4 * Math.sin(t * 0.9 + 1))) });
+      if (performance.now() - t0 >= ms) { clearInterval(id); res(); }
+    }, 16); });
+  },
+  mark() { return frames.length; },
+  /** Frames recorded since index i: [t, cumulativeBytes, decodeMs, key, frameBytes]. */
+  framesSince(i) { return frames.slice(i); },
+  state() { return { states, errors, info }; },
+  stop() { session?.disconnect(); session = null; },
+};

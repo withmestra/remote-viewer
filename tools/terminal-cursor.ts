@@ -10,15 +10,17 @@ import { decodeMessage, decodeRendezvous, encodeMessage, encodeRendezvous } from
 
 export class TerminalCursor {
   private buf = '';
+  /** Set by perf/: called with every chunk of terminal text as it arrives. */
+  onText: ((text: string) => void) | null = null;
   private constructor(private s: WsStream) {
     s.onFrame = (p) => {
       const m = decodeMessage(p);
       if (m.test_delay) s.send(encodeMessage({ test_delay: { time: m.test_delay.time } }));
       const d = m.terminal_response?.data;
-      if (d) { let b = d.data ?? new Uint8Array(); if (d.compressed) b = zstdDecompressSync(b); this.buf += new TextDecoder().decode(b); }
+      if (d) { let b = d.data ?? new Uint8Array(); if (d.compressed) b = zstdDecompressSync(b); const text = new TextDecoder().decode(b); this.buf += text; this.onText?.(text); }
     };
   }
-  static async connect(o: { idUrl: string; relayUrl: string; hostId: string; serverKey: string; password: string }): Promise<TerminalCursor> {
+  static async connect(o: { idUrl: string; relayUrl: string; hostId: string; serverKey: string; password: string }, opts: { raw?: boolean } = {}): Promise<TerminalCursor> {
     const serverPk = decodeBase64(o.serverKey);
     const id = await WsStream.open(o.idUrl, 10000);
     id.send(encodeRendezvous({ punch_hole_request: { id: o.hostId, nat_type: hbb.NatType.SYMMETRIC, licence_key: o.serverKey, conn_type: hbb.ConnType.TERMINAL, version: '1.5.5', force_relay: true } }));
@@ -37,11 +39,16 @@ export class TerminalCursor {
     for (;;) { const m = decodeMessage(await s.next(20000)); if (m.login_response?.error) throw new Error('terminal login: ' + m.login_response.error); if (m.login_response?.peer_info) break; }
     const t = new TerminalCursor(s);
     t.type('', { open: true });
+    if (opts.raw) return t;
     await new Promise((r) => setTimeout(r, 3000));
     t.type("Add-Type -AssemblyName System.Windows.Forms; function P { $p=[System.Windows.Forms.Cursor]::Position; 'POS<' + $p.X + ',' + $p.Y + '>' }; P");
     await new Promise((r) => setTimeout(r, 4000));
     return t;
   }
+  /** Send one line to the shell (perf/). */
+  line(text: string) { this.type(text); }
+  /** Send raw bytes (e.g. Ctrl+C) to the shell (perf/). */
+  raw(text: string) { this.s.send(encodeMessage({ terminal_action: { data: { terminal_id: 1, data: new TextEncoder().encode(text) } } })); }
   private type(text: string, o: { open?: boolean } = {}) {
     this.s.send(encodeMessage({ terminal_action: o.open ? { open: { terminal_id: 1, rows: 24, cols: 120 } } : { data: { terminal_id: 1, data: new TextEncoder().encode(text + '\r') } } }));
   }
