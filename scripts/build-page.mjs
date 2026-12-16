@@ -102,11 +102,11 @@ if (hostRepo) {
   mkdirSync(join(out, 'source', 'host'), { recursive: true });
   const base = `${hostVersion}-${h.short}`;
   if (!dev) archive(hostRepo, hostPaths, join(out, 'source', 'host', `${base}.tar.gz`));
-  for (const [src, dst] of [['LICENSE', 'LICENSE.txt'], ['NOTICE', 'NOTICE.txt'], ['mestra-host/NOTICE', 'NOTICE-mestra-host.txt']]) {
-    if (existsSync(join(hostRepo, src))) copyFileSync(join(hostRepo, src), join(out, 'source', 'host', `${base}-${dst}`));
-  }
-  if (!existsSync(join(out, 'source', 'host', `${base}-LICENSE.txt`))) die('the host repo has no LICENSE file');
-  config.links = { ...config.links, hostBuilds: [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-NOTICE.txt` }] };
+  // The licence texts the host repo carries, as one file (the page links it): its own licence, its notice and its third-party licences.
+  const found = ['LICENSE', 'LICENCE', 'NOTICE', 'THIRD-PARTY-LICENCES.txt', 'THIRD-PARTY-LICENSES.txt', 'mestra-host/NOTICE'].filter((f) => existsSync(join(hostRepo, f)));
+  if (!found.some((f) => /^LICEN[CS]E$/.test(f))) die('the host repo has no LICENSE or LICENCE file');
+  writeFileSync(join(out, 'source', 'host', `${base}-LICENCES.txt`), found.map((f) => `${'='.repeat(78)}\n${f}\n${'='.repeat(78)}\n${readFileSync(join(hostRepo, f), 'utf8').trim()}\n`).join('\n'));
+  config.links = { ...config.links, hostBuilds: [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-LICENCES.txt` }] };
   config.links.hostSource = config.links.hostSource ?? 'source/host/'; config.links.hostLicences = config.links.hostLicences ?? 'source/host/';
 }
 config.links = { viewerSource: 'source/viewer.tar.gz', viewerLicences: 'source/LICENSES.txt', hostSource: 'source/', hostLicences: 'source/', ...config.links };
