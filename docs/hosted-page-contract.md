@@ -25,7 +25,7 @@ encrypted channel, after the host's key has been checked.
 | `ticket` | yes | the session ticket exactly as the broker returns it: base64url, no padding, 195 or 196 characters | Single use. The page reads its permission bits and expiry only to choose the controls and to refuse an expired link without connecting; the host enforces it. |
 | `host` | yes | the screen's id on the relay (`hostId` from the broker): 1 to 64 of `A-Z a-z 0-9 _ -` | |
 | `mode` | yes | `view` or `control` | What the person asked for. A ticket without control, or a screen without input, makes the session view only whatever this says. |
-| `hostKey` | yes for Mestra | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | Optional for the page, but the broker always has it for an installed host, so Mestra always sends it. If present and the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response). |
+| `hostKey` | yes for Mestra | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | Optional for the page, but the broker always has it for an installed host, so Mestra always sends it. If present and the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
 | `relay` | no | the relay's public relay URL (`relayUrl` from the broker), `wss://...` | A **selector, not an address**. It must equal (ignoring one trailing `/`) the `relayUrl` of an entry in the page's own allow-list (`config.json`, section 4); otherwise the page refuses with "unknown connection point" and sends nothing. Absent: the page's default entry. |
 | `session` | no | the Mestra session id (UUID) | Display and support only. |
 | `name` | no | the screen's name | Shown in the bar. Display only (text, never markup), cut to 120 characters. |
@@ -44,11 +44,18 @@ fields are ignored (so the contract can grow). A duplicate field: the first one 
 `relay` selects, so a link can never both name a relay and say whom to trust there. (Mestra today sends `relay=` from `relayUrl`;
 that stays valid.)
 
+The broker's start answer (`remote-install` branch) also has `idUrl`, `relayUrl`, `relayKey`: the page does not take the id server or key from the link
+(section 2), so only `relayUrl` goes into `relay`, and `config.json`'s `relays` entry must match what the server's `MESTRA_REMOTE_RELAY_ADDR` / `MESTRA_REMOTE_RELAY_KEY`
+make (`wss://<addr>/ws/id`, `wss://<addr>/ws/relay`, the key). Changing the relay means changing both. A link whose ticket expired more than 2 minutes ago is refused without
+connecting (the allowance is for a fast laptop clock; the screen enforces the real expiry).
+
 ## 3. Changes the Mestra side makes (`viewerLink`, `remoteApi.ts`)
 
 * Add `hostKey` (broker response `hostKey`), and `ends`, `limit`, `name`, `org`, `approval`, `idle`, `back` as above. `session` is the session id.
 * `viewerUrl` (the page's address) is the page's origin with `/` and no fragment.
 * Open with `noopener`. Keep the "blocked tab" fallback.
+* The page never calls Mestra: when the person presses End, or the page ends the session at `ends`/`idle`, it only disconnects from the screen. Mestra must close the session
+  record from the host's report (otherwise the screen stays "in use"/`session_open` until the record times out).
 * Nothing from the link is ever sent to Mestra by the page; the page does not call the Mestra API. End/cancel are the host's own
   disconnect (the session record ends when the host reports it).
 

@@ -23,13 +23,14 @@
     <button type="button" class="button danger solid" id="end"></button>
     <button type="button" class="button secondary" id="cancel">Cancel</button>
   </header>
+  <!-- Before the picture in the DOM (it is drawn below it): a control session captures the keyboard inside the picture, so what comes after it is unreachable by Tab. -->
+  <footer class="v-foot" id="foot"></footer>
   <main class="v-stage" id="stage">
     <div class="v-pic" id="pic" hidden><canvas id="screen" aria-label="The screen"></canvas></div>
     <div class="v-fs" id="pill" hidden></div>
     <div class="v-toast" id="toast" hidden></div>
     <div class="v-over" id="over" hidden><div class="v-card" id="card"></div></div>
   </main>
-  <footer class="v-foot" id="foot"></footer>
 </div>
 <noscript><p>This page needs JavaScript to show a remote session.</p></noscript>
 <script type="module" src="viewer.js"></script>

@@ -116,12 +116,14 @@ const S: Scenario[] = [
   { name: 'err-identity', wait: 'err-identity', hash: (r) => frag(r, { mode: 'view', hostKey: b64u(new Uint8Array(32).fill(5)) }), act: async (_p, r) => { if (r.host.logins.length || r.host.ticketLogins.length) throw new Error('the ticket was sent to a host with the wrong key'); } },
   { name: 'err-used', wait: 'err-used', hash: (r) => frag(r, { mode: 'view', ticketOpts: { register: false } }) },
   { name: 'err-used-reload', wait: 'view', end: 'err-used', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.reload(); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'err-used'); } },
-  { name: 'err-expired', wait: 'err-expired', hash: (r) => frag(r, { mode: 'view', ticketOpts: { expires: now() - 60 } }) },
+  { name: 'err-expired', wait: 'err-expired', hash: (r) => frag(r, { mode: 'view', ticketOpts: { expires: now() - 600 } }) },
   { name: 'err-nolink', wait: 'err-nolink', hash: () => null },
   { name: 'err-badlink', wait: 'err-badlink', hash: () => 'ticket=abc&host=1&mode=view' },
   { name: 'err-relay', wait: 'err-relay', hash: (r) => frag(r, { mode: 'view', relay: 'wss://evil.example/ws/relay' }) },
   { name: 'err-browser', wait: 'err-browser', hash: (r) => frag(r, { mode: 'view' }), init: (p) => p.addInitScript(() => { delete (window as any).VideoDecoder; }) },
   { name: 'err-config', wait: 'err-config', configFails: true, hash: (r) => frag(r, { mode: 'view' }) },
+  { name: 'more-open', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.waitForSelector('#more:popover-open'); } },
+  { name: 'actual-size', wait: 'control-hint', hash: live(), act: async (p) => { await waitFrame(p); await p.click('[data-act=got-it]'); await p.click('[data-act=more]'); await p.click('[data-act=size]'); await p.waitForFunction(() => document.getElementById('stage')!.dataset.size === 'actual'); } },
   { name: 'reconnecting', wait: 'reconnecting', harness: { phase: 'live', mode: 'control', name: 'Kingsway L1 lobby landscape', org: 'Harbour & Vine Outdoor', elapsed: 252, limit: 3600, reconnecting: { attempt: 2, of: 5, left: 24 } } },
 ];
 
@@ -160,7 +162,7 @@ const browser = await chromium.launch({ channel: process.env.RD_CHANNEL ?? 'chro
 if (MODE === 'shots') {
   // the harness dist: the page's files with the harness bundle in place of viewer.js
   mkdirSync('.scratch/harness-dist', { recursive: true });
-  for (const f of readdirSync(THEME_DIR).filter((x) => x !== 'viewer.js')) writeFileSync(`.scratch/harness-dist/${f}`, readFileSync(join(THEME_DIR, f)));
+  for (const f of readdirSync(THEME_DIR, { withFileTypes: true }).filter((x) => x.isFile() && x.name !== 'viewer.js').map((x) => x.name)) writeFileSync(`.scratch/harness-dist/${f}`, readFileSync(join(THEME_DIR, f)));
   writeFileSync('.scratch/harness-dist/viewer.js', readFileSync('.scratch/harness/viewer.js'));
   const only = process.env.ONLY?.split(','); const findings: string[] = []; const done: string[] = [];
   const list = S.filter((s) => !only || only.includes(s.name));
