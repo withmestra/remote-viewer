@@ -11,6 +11,19 @@ export function startImpairment({ listen = 0, target, delay = 0, bw = 0, stall =
   let rng = seed >>> 0; const rand = () => (rng = (rng * 1664525 + 1013904223) >>> 0) / 2 ** 32;
   const conns = new Set();
   const pipe = (from, to) => {
+    // Chunks leave strictly in arrival order. (One timer per chunk let two chunks due at the same instant swap places when their
+    // millisecond timeouts rounded differently, which corrupts a keyed stream: the viewer then failed with "decryption failed".)
+    const queue = []; let pumping = false;
+    const pump = () => {
+      if (pumping) return; pumping = true;
+      const next = () => {
+        const head = queue[0]; if (!head) { pumping = false; return; }
+        const wait = head.due - performance.now();
+        if (wait > 0) return void setTimeout(next, wait);
+        queue.shift(); if (!closed && !to.destroyed) to.write(head.chunk); next();
+      };
+      next();
+    };
     let nextFree = 0, nextStall = every ? performance.now() + every * (0.5 + rand()) : Infinity, closed = false;
     from.on('data', (buf) => {
       for (let o = 0; o < buf.length; o += 4096) {                          // slice so a big write is paced, not one lump
@@ -18,10 +31,10 @@ export function startImpairment({ listen = 0, target, delay = 0, bw = 0, stall =
         let start = Math.max(t + delay, nextFree);
         if (start >= nextStall) { start = Math.max(start, nextStall + forMs); nextStall = start + every * (0.5 + rand()); }
         nextFree = start + (bw ? (chunk.length * 8) / (bw * 1000) : 0);     // bw Mbit/s = bw*1000 bits per ms
-        setTimeout(() => { if (!closed && !to.destroyed) to.write(chunk); }, Math.max(0, nextFree - t));
+        queue.push({ due: nextFree, chunk }); pump();
       }
     });
-    from.on('end', () => setTimeout(() => { closed = true; to.end(); }, Math.max(0, nextFree - performance.now()) + 1));
+    from.on('end', () => setTimeout(() => { closed = true; to.end(); }, Math.max(0, nextFree - performance.now()) + 5));
     from.on('error', () => { closed = true; to.destroy(); });
   };
   const server = net.createServer((c) => {

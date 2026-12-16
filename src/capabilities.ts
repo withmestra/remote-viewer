@@ -22,7 +22,7 @@ export interface CapabilityInputs {
   wantControl: boolean;
   /** Absent for a plain password login: the screen decides, nothing is assumed. */
   ticket?: TicketInfo;
-  /** Mestra knows whether the screen has a keyboard or touch; false makes the session viewing-only. Default true. */
+  /** The service knows whether the screen has a keyboard or touch; false makes the session viewing-only. Default true. */
   screenHasInput?: boolean;
   /** Clipboard wanted for a password login (tickets say it themselves). */
   clipboardWanted?: boolean;

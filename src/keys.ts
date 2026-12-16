@@ -40,6 +40,9 @@ export function keyMessage(i: KeyInput): hbb.IMessage | null {
   const cp = i.key.codePointAt(0)!;
   const hotkey = (i.modifiers ?? []).some((m) => m === 'Control' || m === 'Alt' || m === 'Meta');
   if (cp >= 0x21 && cp <= 0x7e && !i.altGraph) {
+    // Host side (legacy_keyboard_mode, process_chr): on Windows and macOS a plain chr is typed as text on key down whatever Shift
+    // does, and an event whose modifier list lacks a held Shift releases it first; with Ctrl, Alt or Meta held it is a real key press.
+    // Read from the host source, not yet seen on a running screen.
     // Shift is already in the character; keep it as a modifier only when a hotkey needs it (Ctrl+Shift+T).
     const chr = hotkey && /[A-Z]/.test(i.key) ? i.key.toLowerCase().codePointAt(0)! : cp;
     const m = (i.modifiers ?? []).filter((x) => hotkey || x !== 'Shift');

@@ -15,6 +15,13 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
   const onWheel = (e: WheelEvent) => { session.sendMouse({ type: 'wheel', x: Math.sign(e.deltaX), y: -Math.sign(e.deltaY) }); e.preventDefault(); };
   const modsOf = (e: KeyboardEvent, altGraph: boolean) =>
     [e.ctrlKey && !altGraph && 'Control', e.altKey && !altGraph && 'Alt', e.metaKey && 'Meta', e.shiftKey && 'Shift'].filter(Boolean) as string[];
+  // While a paste waits for the clipboard hand-off (the browser may prompt for permission), later key events queue
+  // behind it, so the keys reach the screen in the order they were typed and no key is left held.
+  let chain: Promise<void> | null = null;
+  const queue = (task: () => unknown) => {
+    const p: Promise<void> = (chain ?? Promise.resolve()).then(task).then(() => {}, () => {});
+    chain = p; void p.then(() => { if (chain === p) chain = null; });
+  };
   const onKey = (down: boolean) => (e: KeyboardEvent) => {
     if (e.isComposing) return; // IME text arrives as its own events
     const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
@@ -23,12 +30,13 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     if (paste && session.capabilities.clipboard) {
       // The screen's clipboard gets the local text first, then the paste key follows it.
       e.preventDefault();
-      void session.syncClipboard().finally(send);
+      queue(async () => { await session.syncClipboard().catch(() => false); send(); });
       return;
     }
+    if (chain) { if (session.capabilities.input) e.preventDefault(); queue(send); return; }
     if (send()) e.preventDefault();
   };
-  const releaseAll = () => session.releaseKeys();
+  const releaseAll = () => { if (chain) queue(() => session.releaseKeys()); else session.releaseKeys(); };
   const onVisibility = () => { if (document.visibilityState === 'hidden') releaseAll(); };
   const noMenu = (e: Event) => e.preventDefault();
   const kd = onKey(true), ku = onKey(false);

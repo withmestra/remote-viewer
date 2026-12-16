@@ -8,12 +8,13 @@ Provenance. This package ports the approach (not a verbatim copy) of:
                          PunchHoleRequest first: stock hbbs only returns the host's signed key on that path
     src/framing.ts    <- shared/framing.ts (size limits)
     src/decoder.ts    <- src/lib/decoder.ts (WebCodecs configure/drop-to-keyframe approach)
-    src/input.ts      <- shared/control.ts (mouse mask, control keys)
+    src/input.ts, src/keys.ts <- shared/control.ts (mouse mask, control keys); the held-key tracking and the legacy-mode
+                         character rules are written against the host's input handling
 
 Protocol definitions, copied unchanged into proto/ (AGPL-3.0, RustDesk):
   proto/message.proto     <- rustdesk/rustdesk libs/hbb_common (as vendored in rustdesk 1.5.5, commit 115f0e8cb0d0c595b3fe01877c38eae42922ce7b) libs/base/protos/message.proto
   proto/rendezvous.proto  <- rustdesk/hbb_common protos/rendezvous.proto (commit 4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae)
 src/proto.js and src/proto.d.ts are generated from them by scripts/gen-proto.mjs.
 
-Third-party packages: tweetnacl (public domain), @noble/hashes (MIT), protobufjs (BSD-3-Clause).
+Third-party packages: tweetnacl (public domain), @noble/hashes (MIT), protobufjs (BSD-3-Clause), fzstd (MIT; decompresses the clipboard text a screen may send compressed).
 "RustDesk" is a trademark of its owners; this project is independent and not affiliated.

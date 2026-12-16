@@ -28,17 +28,18 @@ async function start(e) {
     window.__stats = s;
   };
   try {
-    const tools = (caps) => { for (const id of ['cad', 'lock', 'alttab']) $(id).disabled = !caps.input; $('paste').disabled = !caps.clipboard; window.__caps = caps; };
+    // Buttons work only while the session is live: not while reconnecting, stalled or ended.
+    const tools = (caps, b) => { const live = !b || b.kind === 'controlling'; for (const id of ['cad', 'lock', 'alttab']) $(id).disabled = !(live && caps.input); $('paste').disabled = !(live && caps.clipboard); window.__caps = caps; };
     session = await connect({
       idUrl: f.idUrl.value, relayUrl: f.relayUrl.value, hostId: f.hostId.value, serverKey: f.serverKey.value,
       [f.kind.value === 'ticket' ? 'ticket' : 'password']: f.credential.value, mode: f.mode.value, canvas, screenHasInput: f.hasInput.checked,
       clipboard: f.kind.value === 'password',
       onState: (s, err) => { $('status').textContent = s; if (err) $('error').textContent = `${err.code}: ${err.message}`; window.__state = s; },
-      onCapabilities: (caps, b) => { tools(caps); showBanner(b); },
+      onCapabilities: (caps, b) => { tools(caps, b); showBanner(b); },
       onStats: render,
     });
     window.__session = session;
-    tools(session.capabilities); showBanner(session.banner());
+    tools(session.capabilities, session.banner()); showBanner(session.banner());
     // Input is wired whenever the session may send it; the session itself refuses everything else.
     if (session.capabilities.input) detach = attachCanvasInput(canvas, session, { movesOnly: f.movesOnly.checked });
     session.closed.then((err) => { detach?.(); if (err) $('error').textContent = `${err.code}: ${err.message}`; showBanner(session.banner()); tools({ input: false, clipboard: false }); });

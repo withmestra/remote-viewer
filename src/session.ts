@@ -50,7 +50,7 @@ export interface ConnectOptions {
   /** hbbs public key (base64, 32 bytes): the host's signed key is verified against it. */
   serverKey: string;
   /**
-   * A Mestra session ticket: sent as itself in the login, its permission bits read to choose the controls.
+   * A session ticket: sent as itself in the login, its permission bits read to choose the controls.
    * A function is called again on every reconnect (tickets are single use); a plain string means no reconnect.
    */
   ticket?: Credential;
@@ -58,7 +58,7 @@ export interface ConnectOptions {
   password?: Credential;
   /** What the page asks for. A ticket without control, or a screen without input devices, makes the session viewing-only whatever is asked. */
   mode: Mode;
-  /** Mestra knows whether the screen has a keyboard or touch. false: the session is viewing-only and says why. Default true. */
+  /** The service knows whether the screen has a keyboard or touch. false: the session is viewing-only and says why. Default true. */
   screenHasInput?: boolean;
   /** For a password login only (a ticket carries its own flag): allow text clipboard. */
   clipboard?: boolean;

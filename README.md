@@ -38,7 +38,7 @@ session.disconnect();
   `onStats` carries `t_connect_start, t_ws_open, t_signed_key, t_relay_paired, t_login, t_first_frame`
   (`performance.now()` ms) and, per frame, the decode time. A slow decoder drops frames to the next key frame and asks
   the host for one (`refresh_video`). A dropped socket reconnects with jittered exponential backoff.
-* **Tickets.** `ticket` is the Mestra session ticket (wire format versions 1 and 2: 195 or 196 characters, base64url). Its text goes in the
+* **Tickets.** `ticket` is the session ticket (wire format versions 1 and 2: 195 or 196 characters, base64url). Its text goes in the
   login's password field as raw ASCII, not hashed; the screen verifies the signature, screen id, expiry and single use.
   The viewer only reads the permission and flag bits (view, control, shell; clipboard, file, notice) to choose its controls,
   and refuses a ticket it cannot read (`TICKET_INVALID`, nothing sent). The screen answers every ticket failure the same
@@ -52,10 +52,10 @@ session.disconnect();
   `FileTransport` from the page (the screen admits it as its own connection); the session only gates it on the ticket flag.
 * **Keyboard.** Named keys by control key, printable ASCII as `chr` down and up (hotkeys work), other text as typed
   text. Held keys are tracked by physical key and released on blur, hide, host permission loss and disconnect.
-* **Stalls.** The screen sends a probe about every second. No data for 2 s sets `stalled`; 8 s drops the connection and
-  reconnects with a fresh ticket. While waiting for a key frame the viewer keeps asking for one on a timer (it used to
-  ask only when a frame arrived, so a static screen after a freeze stayed frozen), and rebuilds a decoder that never answers.
-  The timer source is injectable (`clock`).
+* **Stalls.** The screen sends a probe about once a second. No data for 2 s sets `stalled` (the page shows a waiting state);
+  8 s drops the connection and reconnects with a fresh ticket. While waiting for a key frame the viewer keeps asking for
+  one on a timer, and rebuilds a decoder that takes input but never answers. These are defences; a 600 ms link freeze was
+  already survived without them (`perf/RESULTS.md`). The timer source is injectable (`clock`).
 * **Security.** The host key must be signed by the pinned `serverKey` and the host identity by that key, both naming
   `hostId`; unsigned peers are refused (no unencrypted fallback). Queues and frame sizes are bounded. A password is
   hashed (`sha256(sha256(cred+salt)+challenge)`); a ticket is sent as itself over the encrypted channel. Neither is logged or put in an error.

@@ -95,7 +95,7 @@ profile (each session 30 s static + 30 s pointer sweep, moves only).
 Profiles: `delay20/50/100` = that many ms added each way; `bw5`/`bw2` = 5 / 2 Mbit/s cap each way; `stall` = the pipe freezes for 600 ms
 about every 3 s (0.5-1.5x jitter) both ways.
 
-**stall profile:** click-to-first-frame was normal (243 ms p50, 20/20). The 30 s sessions did not survive: the picture froze
+**stall profile (superseded: see "The `stall` profile: a harness fault" below; the freeze came from the proxy reordering bytes, not from the viewer):** click-to-first-frame was normal (243 ms p50, 20/20). The 30 s sessions did not survive: the picture froze
 (0-1.2 fps; 0 fps while sweeping, longest gap 30 s) and the input run failed with `CONNECTION_CLOSED` (twice). That is a real
 finding about the viewer (it does not recover from a 600 ms freeze of the link), but the stall model is crude (it also freezes the
 WebSocket ping path); treat it as "needs a proper loss test over a real shaped link", and a bug to look at, not a quantified result.
@@ -140,18 +140,36 @@ the viewer path. The host maps a move to (x-1, y-1); matches allow 2 px. Input l
 
 What it says: the decode and paint path is not what holds the real screen at 20.8 fps. It sustains 30 fps at 1080p and 4K
 and 60 fps at 1080p with no long tasks and about 1 to 4 ms decode; only 4K at 60 fps and 83 Mbit/s shows paint loss, and that
-swings between runs (the machine was shared), so it is not a number to quote. The 20.8 fps seen on the real screen is the
-rate the host sends (`video_qos.rs`: the frame rate starts at 15, grows with good delay samples, and its steady
-level depends on the quality setting: Low 24, Balanced 20, Best 16 "normal" fps). Whether a different login `quality` or
-the host's QoS settings move the real figure is untested: the test PC was not used for this run. Trying a canvas context with
-`{ alpha: false, desynchronized: true }` made no reliable difference and was not kept.
+swings between runs (the machine was shared), so it is not a number to quote. **Why the real screen sends 20.8 fps is not
+explained.** The rate does not move with delay or bandwidth (every profile above), which looks like fixed timing on the
+host (about 48 ms per frame) rather than the delay-driven rate control; that is a hypothesis, not a finding. The host's QoS
+code (`video_qos.rs`) starts at 15 fps, can step up past 20 on good delay samples, and is capped by the `custom_fps` the viewer
+asks for (30 by default), so it does not by itself explain a ceiling at 20.8. Untested levers, for when the test PC is free:
+`fps: 60` and `quality` (the code's "normal" rate differs by quality: Low 24, Balanced 20, Best 16), and the host's
+`qos_trace` log lines to see what it decides. Trying a canvas context with `{ alpha: false, desynchronized: true }` made no
+reliable difference and was not kept.
 
-### Stall that never recovered (the `stall` profile above)
+### The `stall` profile: a harness fault, not a viewer fault
 
-Cause found by reading the code and reproduced in a unit test (`test/sessionState.test.ts`, "asks again for a picture while the screen stays silent
-after a freeze"; it fails when the watchdog call is removed): the viewer's recovery ran only when a frame arrived. After a
-burst overflowed the decoder queue it asked for a key frame once, inside a 2 s cooldown; on a static screen the host then
-sends nothing, so nothing ever asked again and the picture stayed frozen until the host's 30 s receive timeout closed
-the connection (the 30 s gap in the table). A timer now repeats the ask every 2 s while waiting for a key frame, drops a link silent for 8 s
-and reconnects, and rebuilds a decoder that takes input but never answers. Not re-measured on the real link (no PC, and
-`impair.mjs` against the fake host was not run).
+The earlier `stall` rows (picture frozen, 30 s gaps, `CONNECTION_CLOSED`) came from `perf/impair.mjs`, not from the viewer. It
+scheduled one timer per chunk, so after a stall two chunks due at the same instant could leave in the wrong order when their
+millisecond timeouts rounded differently. That corrupts a keyed stream: the viewer failed with `PROTOCOL: decryption failed`
+(not retryable) and the session closed, which the table showed as a frozen picture. Found by running the demo host (continuous
+H.264 at 30 fps, a probe each second) behind the proxy and reading the error. `impair.mjs` now releases chunks strictly in
+order. Re-run, 3000:600 stalls, 15 s windows, 3 runs each, old build (commit ffd144e) against the new one:
+
+| build | fps | longest gap | state at the end |
+| --- | --- | --- | --- |
+| old | 27.5, 23.5, 27.7 | 760, 2014, 755 ms | connected |
+| new | 27.7, 27.6, 27.8 | 755, 756, 759 ms | connected |
+
+Both ride out a 600 ms freeze. The one 2 s gap in the old build was not investigated (one run in three; the new build had none
+in three). The earlier perf tables for delay and bandwidth profiles are unaffected (they do not use the stall path).
+
+What was added regardless, as defence in depth (unit-tested with an injected clock, not shown to fix a measured failure): a
+timer that keeps asking for a key frame while waiting for one (before, it asked only when a frame arrived, so a static screen
+after an overflowed decoder queue could stay frozen: that scenario is built in `test/sessionState.test.ts`, which fails without the timer), a
+decoder that takes input but never answers is rebuilt, a link silent for 8 s is dropped and reconnected with a fresh ticket,
+and 2 s of silence shows a "waiting" state. The host sends a probe about once a second (`TEST_DELAY_TIMEOUT` 1 s, the next probe
+only after the previous reply), so a healthy static screen is never silent that long. A hard stall (2.5 s freeze, then 30 s)
+showed "Waiting for the screen" and then "Reconnecting" in a real browser.
