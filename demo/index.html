@@ -11,6 +11,15 @@
   canvas { max-width: 100%; border: 1px solid #888; background: #111; margin-top: 12px; display: block; }
   table { border-collapse: collapse; margin-top: 8px; } td, th { padding: 2px 10px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
   #status { font-weight: 600; } .err { color: #b00020; }
+  #banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 12px 0 0; padding: 8px 12px; border-radius: 6px; border: 1px solid #888; background: #eee; max-width: 1100px; }
+  #banner b { font-weight: 600; } #banner span { color: #444; }
+  #banner[data-kind=controlling] { background: #e3f4e6; border-color: #2e7d32; }
+  #banner[data-kind^=viewing] { background: #e8eefb; border-color: #3157b5; }
+  #banner[data-kind=stalled], #banner[data-kind=reconnecting] { background: #fff3d6; border-color: #a86400; }
+  #banner[data-kind=ended] { background: #eee; border-color: #666; }
+  #tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } #tools button:disabled { opacity: .5; }
+  button { min-height: 36px; }
+  @media (max-width: 480px) { body { margin: 10px; } h1 { font-size: 18px; } }
 </style></head>
 <body>
 <h1>remote-viewer demo</h1>
@@ -19,10 +28,15 @@
   <label>Relay (WSS)<input name="relayUrl" value="ws://127.0.0.1:8099/ws/relay"></label>
   <label>Host ID<input name="hostId" value=""></label>
   <label>Server key (base64)<input name="serverKey" value=""></label>
-  <label>Password or ticket<input name="credential" type="password"></label>
+  <label>Credential<input name="credential" type="password"></label>
+  <label>Credential kind<select name="kind"><option value="ticket">session ticket</option><option value="password">password</option></select></label>
   <label>Mode<select name="mode"><option value="view">view</option><option value="control">control</option></select></label>
-  <div class="row"><label><span>Mouse moves only</span><input name="movesOnly" type="checkbox" checked></label><button type="submit" id="go">Connect</button><button type="button" id="stop">Disconnect</button></div>
+  <div class="row"><label><span>Screen has touch or keyboard</span><input name="hasInput" type="checkbox" checked></label><label><span>Mouse moves only</span><input name="movesOnly" type="checkbox" checked></label><button type="submit" id="go">Connect</button><button type="button" id="stop">Disconnect</button></div>
 </form>
+<p id="banner" role="status" aria-live="polite" data-kind="idle"><b id="banner-text">Not connected</b> <span id="banner-detail"></span></p>
+<div id="tools" role="group" aria-label="Keys and clipboard">
+  <button type="button" id="cad" disabled>Ctrl+Alt+Del</button><button type="button" id="lock" disabled>Lock screen</button><button type="button" id="alttab" disabled>Alt+Tab</button><button type="button" id="paste" disabled>Send my clipboard</button>
+</div>
 <p>State: <span id="status">idle</span> <span id="error" class="err"></span></p>
 <p>Codec: <span id="codec">-</span> &middot; frames <span id="frames">0</span> &middot; last decode <span id="decode">-</span> ms &middot; remote <span id="size">-</span></p>
 <table id="ts"></table>

@@ -26,7 +26,7 @@ try {
   const fill = async (mode: string, movesOnly: boolean) => {
     await page.goto(`http://127.0.0.1:${port}/`);
     await page.fill('[name=idUrl]', cfg.idUrl); await page.fill('[name=relayUrl]', cfg.relayUrl); await page.fill('[name=hostId]', cfg.hostId);
-    await page.fill('[name=serverKey]', cfg.serverKey); await page.fill('[name=credential]', cfg.password);
+    await page.fill('[name=serverKey]', cfg.serverKey); await page.selectOption('[name=kind]', 'password'); await page.fill('[name=credential]', cfg.password);
     await page.selectOption('[name=mode]', mode); await page.setChecked('[name=movesOnly]', movesOnly);
     await page.click('#go');
     await page.waitForFunction(() => (window as unknown as { __stats?: { frames: number } }).__stats?.frames! >= 3 || (window as unknown as { __error?: string }).__error, null, { timeout: 30000 });

@@ -126,3 +126,32 @@ loop's tick (about 1-16 ms), so it overstates the true input effect. The read-ba
 trivial command through the same terminal (60 ms p50, 102 p95), which includes PowerShell parsing, so "adjusted" (raw minus half of that
 p50) is a lower-ish estimate and "raw" is the conservative one. The terminal connection is never shaped, so the delay profiles shape only
 the viewer path. The host maps a move to (x-1, y-1); matches allow 2 px. Input latency measures the cursor on the host, not a pixel change.
+
+## Viewer capacity (no screen), 16 Dec, M-series Mac, headless Chrome, other jobs running on the machine
+
+`perf/local-rig.mjs`: a fake host streams real H.264 at an exact rate into the bundle; 10 to 20 s windows.
+
+| stream | sent fps | decoded fps | painted fps | decode ms p50 / p95 | longest gap | long tasks |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1080p, 30 fps, 4.7 Mbit/s | 30.0 | 30.0 | 30.0 | 1.3 / 1.5 | 36 ms | 0 |
+| 1080p, 60 fps, 6.3 Mbit/s | 60.1 | 60.1 | 59.4 | 1.1 / 1.3 | 21 ms | 0 |
+| 4K, 30 fps, 49 Mbit/s | 30.0 | 30.1 | 30.1 | 4.2 / 4.5 | 37 ms | 0 |
+| 4K, 60 fps, 83 Mbit/s | 60.0 | 60.1 | 44 to 60 (three runs: 43.9, 60.1, 49.4) | 3.9 / 4.1 | 22 ms | 0 |
+
+What it says: the decode and paint path is not what holds the real screen at 20.8 fps. It sustains 30 fps at 1080p and 4K
+and 60 fps at 1080p with no long tasks and about 1 to 4 ms decode; only 4K at 60 fps and 83 Mbit/s shows paint loss, and that
+swings between runs (the machine was shared), so it is not a number to quote. The 20.8 fps seen on the real screen is the
+rate the host sends (`video_qos.rs`: the frame rate starts at 15, grows with good delay samples, and its steady
+level depends on the quality setting: Low 24, Balanced 20, Best 16 "normal" fps). Whether a different login `quality` or
+the host's QoS settings move the real figure is untested: the test PC was not used for this run. Trying a canvas context with
+`{ alpha: false, desynchronized: true }` made no reliable difference and was not kept.
+
+### Stall that never recovered (the `stall` profile above)
+
+Cause found by reading the code and reproduced in a unit test (`test/sessionState.test.ts`, "asks again for a picture while the screen stays silent
+after a freeze"; it fails when the watchdog call is removed): the viewer's recovery ran only when a frame arrived. After a
+burst overflowed the decoder queue it asked for a key frame once, inside a 2 s cooldown; on a static screen the host then
+sends nothing, so nothing ever asked again and the picture stayed frozen until the host's 30 s receive timeout closed
+the connection (the 30 s gap in the table). A timer now repeats the ask every 2 s while waiting for a key frame, drops a link silent for 8 s
+and reconnects, and rebuilds a decoder that takes input but never answers. Not re-measured on the real link (no PC, and
+`impair.mjs` against the fake host was not run).

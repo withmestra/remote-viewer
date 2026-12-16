@@ -40,3 +40,12 @@ Knobs: `PERF_N` (20, first-frame and input runs per profile), `PERF_FPS_N` (20, 
 
 Picture latency (screen change to seen in the browser) needs a host-side visible change at a known time; the harness does not
 cause one (mouse moves only), so it is not measured directly.
+
+## Viewer capacity without a screen: `perf/local-rig.mjs`
+
+`node perf/local-rig.mjs` (needs Chrome, ffmpeg and a built `dist/`) runs a fake host that streams a real H.264 stream
+(ffmpeg `testsrc2`, no B-frames, key frame every 5 s) at an exact frame rate into the built bundle in real Chrome, and
+reports over `RIG_SECONDS` (20): frames sent, decoded and **painted** per second, `requestAnimationFrame` rate, decode ms,
+the longest gap, long tasks (main thread blocked over 50 ms) and bitrate. Knobs: `RIG_FPS` (`30,60`), `RIG_SIZE`
+(`1920x1080`), `RIG_CRF` (30; lower is a higher bitrate), `RIG_SECONDS`, `RIG_OUT`. It measures what the viewer can sustain,
+not what a screen sends: the host's own rate control decides that.

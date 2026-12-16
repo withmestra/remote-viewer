@@ -37,11 +37,12 @@ export function attachCanvasInput(canvas: HTMLCanvasElement, session: Session, o
     canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', noMenu);
     canvas.tabIndex = 0; canvas.addEventListener('keydown', kd); canvas.addEventListener('keyup', ku);
-    canvas.addEventListener('blur', releaseAll); document.addEventListener('visibilitychange', onVisibility);
+    canvas.addEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
   }
   return () => {
     canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointerup', onUp);
     canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', noMenu); canvas.removeEventListener('keydown', kd); canvas.removeEventListener('keyup', ku);
-    canvas.removeEventListener('blur', releaseAll); document.removeEventListener('visibilitychange', onVisibility); releaseAll();
+    canvas.removeEventListener('blur', releaseAll); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    releaseAll();
   };
 }

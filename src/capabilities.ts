@@ -56,7 +56,7 @@ export function describeSession(s: { state: 'connecting' | 'connected' | 'reconn
   const c = s.caps;
   if (c.input) return { kind: 'controlling', text: 'Controlling this screen', detail: c.clipboard ? 'Clipboard is on.' : undefined };
   switch (c.inputOffReason) {
-    case 'screen-has-no-input': return { kind: 'viewing-no-input', text: 'Viewing only', detail: 'This screen has no touch or keyboard. People near it see a notice that it is being viewed; ending is from the console or by the time limit.' };
+    case 'screen-has-no-input': return { kind: 'viewing-no-input', text: 'Viewing only', detail: `This screen has no touch or keyboard. ${c.notice ? 'People near it see a notice that it is being viewed. ' : ''}The session ends from the console or at its time limit.` };
     case 'ticket-view-only': return { kind: 'viewing-ticket', text: 'Viewing only', detail: 'This session was not granted control.' };
     case 'host-disabled': return { kind: 'viewing-ticket', text: 'Viewing only', detail: 'The screen has turned input off.' };
     default: return { kind: 'viewing', text: 'Viewing only' };
