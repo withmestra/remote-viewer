@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the page shows, as a pure function of what is known. No DOM here: tests read it, view.ts draws it.
 export type Ending = 'you' | 'screen' | 'timeout' | 'idle' | 'limit';
-export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'untrusted' | 'unsigned' | 'refused' | 'nopicture' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
+export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'untrusted' | 'unsigned' | 'busy' | 'refused' | 'nopicture' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
 export type StepName = 'link' | 'found' | 'secure' | 'picture';
 
 export interface Model {
@@ -77,6 +77,7 @@ const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string
   declined: () => ({ title: 'The screen did not allow it', text: 'The screen refused permission, so nothing was shown to you. If someone was meant to approve it, ask them to try again.' }),
   noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
   unreachable: () => ({ title: "The screen didn't answer", text: 'It was online a moment ago, so it may have just dropped off the network. Check its Health, then try again.', code: 'R-104' }),
+  busy: () => ({ title: 'Too many tries', text: "The screen isn't offline. Too many requests came in within a minute, so the connection point turned this one away. Wait a minute, then start a new session from Mestra.", code: 'R-105' }),
   identity: () => ({ title: 'Stopped: this might not be your screen', text: "The screen that answered couldn't prove it is yours, so nothing was connected and nothing was sent. Please tell support.", support: true, code: 'R-201' }),
   untrusted: () => ({ title: "Stopped: this link can't be trusted", text: "The link's details aren't signed by the service, or they don't match this page or this ticket, so nothing was connected and nothing was sent. Start a new session from the screen's page.", code: 'R-204' }),
   unsigned: () => ({ title: "This link isn't signed", text: "This page only opens signed links, and nothing was connected. Start a new session from the screen's page.", code: 'R-205' }),

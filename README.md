@@ -63,7 +63,7 @@ session.disconnect();
   absolute mapping (measured through a terminal read-back). It is documented in `src/input.ts` and deliberately not compensated.
 * **View vs control** is enforced by this viewer and by an option it sends in the login (`disable_keyboard`); both come
   from the customer's browser, so it is a courtesy, not a boundary, until the host enforces permissions itself.
-* **Errors** are `ViewerError` with a `code`: `NO_DECODER UNREACHABLE TIMEOUT HOST_OFFLINE REFUSED IDENTITY_INVALID PROTOCOL LIMIT LOGIN_FAILED TICKET_INVALID TICKET_REFUSED NO_PERMISSION CONNECTION_CLOSED DECODER CANCELLED`.
+* **Errors** are `ViewerError` with a `code`: `NO_DECODER UNREACHABLE TIMEOUT HOST_OFFLINE RATE_LIMITED REFUSED IDENTITY_INVALID PROTOCOL LIMIT LOGIN_FAILED TICKET_INVALID TICKET_REFUSED NO_PERMISSION CONNECTION_CLOSED DECODER CANCELLED`.
 
 ## Develop
 

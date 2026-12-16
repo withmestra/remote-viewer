@@ -4,6 +4,7 @@ export type ViewerErrorCode =
   | 'UNREACHABLE'         // a WebSocket could not be opened
   | 'TIMEOUT'
   | 'HOST_OFFLINE'        // hbbs says the host id is unknown or offline
+  | 'RATE_LIMITED'        // the relay refused for too many requests in a minute (in words, failure 0): the host is not offline; never retried
   | 'REFUSED'             // hbbs/hbbr refused (licence key, blacklist, ...)
   | 'IDENTITY_INVALID'    // host key not signed by the pinned server key, or id mismatch
   | 'HOST_MISMATCH'      // the host's key is not the pinned one the caller gave: stopped before the login, nothing secret was sent

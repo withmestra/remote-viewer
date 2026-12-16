@@ -80,6 +80,7 @@ function mapFailure(e: ViewerError): Failure {
     case 'TICKET_REFUSED': case 'LOGIN_FAILED': case 'REFUSED': return 'refused';
     case 'TICKET_INVALID': return 'badlink';
     case 'NO_PERMISSION': return 'declined';
+    case 'RATE_LIMITED': return 'busy';
     case 'HOST_OFFLINE': case 'UNREACHABLE': return 'unreachable';
     case 'TIMEOUT': return m.approval !== undefined ? 'noanswer' : 'unreachable';
     default: return m.approval !== undefined ? 'noanswer' : 'generic';

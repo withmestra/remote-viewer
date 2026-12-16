@@ -62,7 +62,7 @@ describe('page states', () => {
     const v = view({ ...initial(), phase: 'ended', ending, idleSeconds: 600, limitSeconds: 3600, summary: 'View · 1 s' }, W);
     expect(v.card).toMatchObject({ kind: 'ended', title, role: 'status' }); expect(v.bar).toBe('none'); expect(v.state).toBe(`ended-${ending}`);
   });
-  const failures: Failure[] = ['declined', 'noanswer', 'unreachable', 'identity', 'used', 'refused', 'untrusted', 'unsigned', 'nopicture', 'expired', 'nolink', 'badlink', 'relay', 'browser', 'lost', 'config', 'generic'];
+  const failures: Failure[] = ['declined', 'noanswer', 'unreachable', 'busy', 'identity', 'used', 'refused', 'untrusted', 'unsigned', 'nopicture', 'expired', 'nolink', 'badlink', 'relay', 'browser', 'lost', 'config', 'generic'];
   it.each(failures)('failure %s is one alert card with a way out', (f) => {
     const v = view({ ...initial(), phase: 'failed', failure: f }, W);
     expect(v.card).toMatchObject({ kind: 'error', role: 'alert' }); expect(v.card!.title).not.toBe(''); expect(v.card!.actions).toContain('back');

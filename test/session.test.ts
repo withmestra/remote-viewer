@@ -133,6 +133,9 @@ describe('refusals', () => {
     await waitFor(() => host.sockets.size === 0); // nothing left open
   };
   it('host offline -> HOST_OFFLINE (no 10 s wait)', () => refused('offline', 'HOST_OFFLINE'));
+  it('too many requests at the relay (text, failure 0) -> RATE_LIMITED, not offline, and nothing is retried', async () => { await refused('busy', 'RATE_LIMITED'); expect(host.rendezvous.filter((r) => r.punch_hole_request)).toHaveLength(1); });
+  it('too many requests in a relay refusal -> RATE_LIMITED', () => refused('busy-relay', 'RATE_LIMITED'));
+  it('any other refusal in words -> REFUSED, never offline', () => refused('other-text', 'REFUSED'));
   it('hbbs gives no signed key -> IDENTITY_INVALID (no unencrypted fallback)', async () => { await refused('no-pk', 'IDENTITY_INVALID'); expect(host.logins).toHaveLength(0); });
   it('host key signed by another key -> IDENTITY_INVALID', () => refused('bad-sig', 'IDENTITY_INVALID'));
   it('host key for another id -> IDENTITY_INVALID', () => refused('wrong-id', 'IDENTITY_INVALID'));

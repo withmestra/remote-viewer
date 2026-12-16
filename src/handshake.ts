@@ -73,6 +73,11 @@ function sameKey(pk: Uint8Array, text: string): boolean {
   return want.length === pk.length && want.every((b, i) => b === pk[i]);
 }
 
+/** A relay refusal that came as text. Too many requests is its own code: the screen is fine, and the person should wait, not retry. */
+function refusedInWords(text: string): ViewerError {
+  return /too many/i.test(text) ? new ViewerError('RATE_LIMITED', `relay refused: ${text}`) : new ViewerError('REFUSED', `relay refused: ${text}`);
+}
+
 export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
   const T = inp.timeoutMs ?? 10_000;
   const serverPk = decodeBase64(inp.serverKey);
@@ -104,12 +109,13 @@ export async function handshake(inp: HandshakeInput): Promise<HandshakeResult> {
       const m = decodeRendezvous(await id.next(Math.max(50, deadline - Date.now())));
       if (m.punch_hole_response) {
         const p = m.punch_hole_response, F = hbb.PunchHoleResponse.Failure;
+        // First: a refusal in words leaves `failure` at 0, which is ID_NOT_EXIST, so reading the number first calls a busy relay "offline".
+        if (p.other_failure) throw refusedInWords(p.other_failure);
         if (p.failure === F.ID_NOT_EXIST || p.failure === F.OFFLINE) throw new ViewerError('HOST_OFFLINE', 'the host is offline or unknown');
         if (p.failure === F.LICENSE_MISMATCH || p.failure === F.LICENSE_OVERUSE) throw new ViewerError('REFUSED', 'the relay refused the licence key');
-        if (p.other_failure) throw new ViewerError('REFUSED', `relay refused: ${p.other_failure}`);
       } else if (m.relay_response) rr = m.relay_response;
     }
-    if (rr.refuse_reason) throw new ViewerError('REFUSED', `relay refused: ${rr.refuse_reason}`);
+    if (rr.refuse_reason) throw refusedInWords(rr.refuse_reason);
     if (!rr.pk?.length) throw new ViewerError('IDENTITY_INVALID', 'the relay did not provide a signed host key');
     checkAbort();
     const hostSign = openSignedIdPk(rr.pk, serverPk, inp.hostId, 'host key');

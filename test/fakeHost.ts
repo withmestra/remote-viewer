@@ -7,7 +7,7 @@ import nacl from 'tweetnacl';
 import { hbb } from '../src/proto.js';
 import { StreamCipher, loginHash } from '../src/crypto.js';
 
-export type HostMode = 'ok' | 'offline' | 'no-pk' | 'bad-sig' | 'wrong-id' | 'hash-without-signed-id' | 'oversize' | 'unsigned-host-id' | 'drop-after-login' | 'drop-first-time';
+export type HostMode = 'ok' | 'offline' | 'busy' | 'busy-relay' | 'other-text' | 'no-pk' | 'bad-sig' | 'wrong-id' | 'hash-without-signed-id' | 'oversize' | 'unsigned-host-id' | 'drop-after-login' | 'drop-first-time';
 
 export class FakeHost {
   readonly hostId = '123456789';
@@ -74,6 +74,10 @@ export class FakeHost {
       const m = hbb.RendezvousMessage.decode(new Uint8Array(data)); this.rendezvous.push(m);
       if (!m.punch_hole_request) return;
       const send = (o: hbb.IRendezvousMessage) => ws.send(hbb.RendezvousMessage.encode(o).finish());
+      // A refusal in words leaves `failure` at 0, which reads as ID_NOT_EXIST: the relay's too-many-requests answer looks like this.
+      if (this.mode === 'busy') return send({ punch_hole_response: { other_failure: 'Too many requests, try again in a minute' } });
+      if (this.mode === 'busy-relay') return send({ relay_response: { refuse_reason: 'Too many requests, try again in a minute' } });
+      if (this.mode === 'other-text') return send({ punch_hole_response: { other_failure: 'Blocked by the operator' } });
       if (this.mode === 'offline') return send({ punch_hole_response: { failure: hbb.PunchHoleResponse.Failure.OFFLINE } });
       if (!m.punch_hole_request.force_relay) return; // stock hbbs gives no signed key without force_relay
       let pk: Uint8Array | undefined;

@@ -126,6 +126,7 @@ const S: Scenario[] = [
   { name: 'err-declined', wait: 'err-declined', setup: (r) => { r.host.loginRefusal = 'No permission'; }, hash: (r) => frag(r, { mode: 'view' }) },
   { name: 'err-noanswer', wait: 'err-noanswer', setup: (r) => { r.host.loginDelayMs = 60000; }, hash: (r) => frag(r, { mode: 'view', approval: 1 }) },
   { name: 'err-unreachable', wait: 'err-unreachable', setup: (r) => { r.host.mode = 'offline'; }, hash: (r) => frag(r, { mode: 'view' }) },
+  { name: 'err-busy', wait: 'err-busy', setup: (r) => { r.host.mode = 'busy'; }, hash: (r) => frag(r, { mode: 'view' }) },
   { name: 'err-identity', wait: 'err-identity', hash: (r) => frag(r, { mode: 'view', hostKey: b64u(new Uint8Array(32).fill(5)) }), act: async (_p, r) => { if (r.host.logins.length || r.host.ticketLogins.length) throw new Error('the ticket was sent to a host with the wrong key'); } },
   { name: 'err-refused', wait: 'err-refused', hash: (r) => frag(r, { mode: 'view', ticketOpts: { register: false } }) },
   { name: 'err-nopicture', wait: 'err-nopicture', pump: false, setup: (r) => { r.host.refreshAnswers = 0; }, hash: (r) => frag(r, { mode: 'view' }), settle: 600 },
@@ -146,6 +147,8 @@ const S: Scenario[] = [
 
 const axeSrc = existsSync(AXE) ? readFileSync(AXE, 'utf8') : '';
 let axeRuns = 0, axePasses = 0;
+// Never skip axe silently: a missing file once read as "0 runs, no violations". Shots mode needs it (AXE_JS=<path to axe.min.js>); `fixes` and the other modes may pass AXE_JS=x to skip.
+if (MODE === 'shots' && !axeSrc) { console.error(`axe-core not found at ${AXE}: set AXE_JS to axe.min.js (the shots run refuses to report a pass without it)`); process.exit(2); }
 const state = (p: Page) => p.evaluate(() => document.getElementById('root')!.dataset.state);
 
 async function runShot(browser: import('playwright-core').Browser, sc: Scenario, w: number, theme: 'light' | 'dark', findings: string[]) {
@@ -427,6 +430,16 @@ if (MODE === 'shots') {
     ok(downs > 0 && downs === ups && r.host.ignoreInput, `N2 every key pressed is released before the screen ignores input (${downs} down, ${ups} up, ignored ${r.host.ignored.length})`);
     await ctx.close(); await r.close();
   } catch (e) { ok(false, `N2 threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // The relay's "too many requests" (text, failure 0) is its own message, not "the screen didn't answer"; one request only, nothing retried.
+  for (const [mode, want, label] of [['busy', /Too many tries[\s\S]*isn't offline[\s\S]*R-105/, 'too many requests'], ['offline', /The screen didn't answer[\s\S]*R-104/, 'a screen that is offline']] as const) {
+    try {
+      const r = await rig(); r.host.mode = mode; const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitState(p, mode === 'busy' ? 'err-busy' : 'err-unreachable', 8000);
+      const t = (await p.locator('#card').textContent()) ?? ''; ok(want.test(t), `relay refusal: ${label} says the right thing`);
+      ok(r.host.rendezvous.filter((x) => x.punch_hole_request).length === 1, `relay refusal: ${label} is not retried`);
+      await ctx.close(); await r.close();
+    } catch (e) { ok(false, `relay refusal ${mode} threw: ${(e as Error).message.split('\n')[0]}`); }
+  }
 
   // I8: "exact" only when the screen reports the full commit it runs (platform_additions.mestra_commit) and that commit is published; "uncommitted" never is.
   const PUB = 'abcdef0123456789abcdef0123456789abcdef01';
