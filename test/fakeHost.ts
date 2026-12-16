@@ -37,6 +37,13 @@ export class FakeHost {
   /** When set, the host answers refresh_video only with this many frames (0 = never answers, like a frozen link). */
   refreshAnswers = Infinity;
   live = new Set<(m: hbb.IMessage) => void>();
+  /** After the viewer asks the screen to ignore input (disable_keyboard), key and mouse messages are dropped, as the real host does. */
+  ignoreInput = false;
+  ignored: hbb.Message[] = [];
+  /** The name the screen reports for itself. */
+  hostname = 'fake';
+  /** The version text the screen reports (version, or version+commit). */
+  hostVersion = '';
   frame = { data: new Uint8Array([0, 0, 0, 1, 0x65, 1, 2, 3]), key: true, pts: 0 };
   private wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   private uuid = 'uuid-1234';
@@ -121,7 +128,7 @@ export class FakeHost {
           const want = loginHash(this.password, hash.salt, hash.challenge);
           if (!pw.equals(Buffer.from(want))) return send({ login_response: { error: 'Wrong Password' } });
         }
-        send({ login_response: { peer_info: { username: 'mestra', hostname: 'fake', platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
+        send({ login_response: { peer_info: { username: 'mestra', hostname: this.hostname, ...(this.hostVersion ? { version: this.hostVersion } : {}), platform: 'Windows', current_display: 0, displays: [{ x: 0, y: 0, width: 64, height: 48 }] } } });
         stage = 'live'; this.live.add(send); ws.on('close', () => this.live.delete(send));
         if (this.mode === 'drop-after-login' || (this.mode === 'drop-first-time' && this.loginCount === 1)) return void setTimeout(() => ws.terminate(), 20);
         };
@@ -129,6 +136,8 @@ export class FakeHost {
         return;
       }
       if (stage === 'live') {
+        if (m.misc?.option?.disable_keyboard) this.ignoreInput = m.misc.option.disable_keyboard === hbb.OptionMessage.BoolOption.Yes;
+        if (this.ignoreInput && (m.key_event || m.mouse_event)) { this.ignored.push(m); return; }
         this.received.push(m);
         if (m.misc?.refresh_video && this.refreshAnswers-- > 0) {
           const sd = this.logins.at(-1)?.option?.supported_decoding;

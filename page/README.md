@@ -18,6 +18,14 @@ Whoever serves the page sets it; a link can never change it. `relays` is the all
 URL; the id-server address and key always come from the entry. `product`, `operator`, `logo`, `logoDark` and `links` are the name and
 the source and licence links shown on the page. See the contract, section 4.
 
+Also in it: `linkKeys` (the public keys that may sign links, a list for rotation) and, for tests only, `"allowUnsigned": true`. A page with neither is refused as not set up
+(contract section 7).
+
+## Deploying as plain static files
+
+Copy the build output to any static host, on its own origin and not on the relay's machine. Serve every file with the headers in `headers.json` (also written as `_headers` and `headers.caddy`).
+A release build (`node scripts/build-page.mjs`, no `--dev`) needs a clean git tree and `--deny-names <list of internal names>` or `PRIVATE_DENY_NAMES`; without the list it fails.
+
 ## Theme (`theme.css`)
 
 Colours, fonts and corner radius only, through `--rv-*` custom properties (see the file: it lists every one, light and dark). The page

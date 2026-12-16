@@ -1,6 +1,6 @@
 # Hosted viewer page: the link contract
 
-This is the one contract between the page that starts a session (in Mestra: the screen's page) and the hosted viewer page in this repo
+This is the one contract between the page that starts a session (in the product that uses it: the screen's page) and the hosted viewer page in this repo
 (`page/`). The reader is `page/src/link.ts`; `test/page/link.test.ts` runs the vectors at the end of this file.
 
 ## 1. The address
@@ -9,7 +9,7 @@ This is the one contract between the page that starts a session (in Mestra: the 
 https://<viewer host>/#<fragment>
 ```
 
-The page is served at `/` of its own origin (for the temporary test relay: `https://mestra-remote-test.fly.dev/`). Everything is in the
+The page is served at `/` of its own origin (for a test deployment, for example `https://relay-test.example.org/`). Everything is in the
 **fragment**, never the query, so no server, proxy or log sees it. The fragment is `application/x-www-form-urlencoded`
 (`URLSearchParams` in the browser; `url.Values.Encode()` in Go; spaces may be `+` or `%20`). Open it with
 `window.open(url, "_blank", "noopener")` (the page needs no `window.opener`).
@@ -28,6 +28,8 @@ worthless; only a ticket from a start that was cancelled, never used, offline or
 
 ## 2. Fields
 
+> This flat form is what a **test** deployment may accept (`allowUnsigned`, section 7.4). A production link is signed: it carries `ticket`, `details` and `sig`, and the fields below live inside the signed details (section 7).
+
 | Name | Required | Value | Notes |
 | --- | --- | --- | --- |
 | `ticket` | yes | the session ticket exactly as the broker returns it: base64url, no padding, 195 or 196 characters | Single use. The page reads its permission bits and expiry only to choose the controls and to refuse an expired link without connecting; the host enforces it. |
@@ -35,7 +37,7 @@ worthless; only a ticket from a start that was cancelled, never used, offline or
 | `mode` | yes | `view` or `control` | What the person asked for. A ticket without control, or a screen without input, makes the session view only whatever this says. |
 | `hostKey` | **yes** | the host's pinned ed25519 public key: **base64url, no padding, exactly 43 characters** (32 bytes). This is the `hostKey` the broker returns on the remote-install branch (`base64.RawURLEncoding` of the key the host reported when installed) | **Required.** A link with no `hostKey`, an empty one (`hostKey=`) or a malformed one is refused ("This link isn't complete") before anything connects: without the pin, whoever can sign for an id on the relay could stand in the middle. (The engine in `src/` keeps it optional for other users; the page does not.) If the host that answers has another key, the page stops with "Stopped: this might not be your screen" and **never sends the ticket**. Compared with the ed25519 key the id server signed for that host id (the `pk` in its relay response); the host then proves it holds that key by signing its session key with it, which the engine also verifies, so a match here means the screen is the one pinned at install. Checked before the relay socket is used and before any login is sent. |
 | `relay` | no | the relay's public relay URL (`relayUrl` from the broker), `wss://...` (`ws://` only for `localhost`, `127.0.0.1` or `[::1]`) | A **selector, not an address**. It must equal (ignoring one trailing `/`) the `relayUrl` of an entry in the page's own allow-list (`config.json`, section 4); otherwise the page refuses with "unknown connection point" and sends nothing. Absent: the page's default entry. |
-| `session` | no | the Mestra session id (UUID) | Display and support only. |
+| `session` | no | the server's session id (UUID) | Display and support only. |
 | `name` | no | the screen's name | Shown in the bar as **unverified text**: control, format and bidirectional characters are removed, whitespace is folded and it is cut to 80 characters. **The name is not proof of anything**: the link is not signed, so anyone who can make a valid link for their own screen can put any name on it. The page therefore shows, beside it, what the screen itself reports ("Screen reports: ..."). Do not rely on `name` or `org` to tell people which screen they are on until the broker signs them. |
 | `org` | no | the organisation's name | As `name`. |
 | `ends` | no | Unix seconds: when the session must end (`StartedAt + MaxLengthS`) | The page counts down to it, warns at 2 minutes and ends the session itself at zero ("Ended at the N minute limit"). |
@@ -49,22 +51,21 @@ Rules: a known field that is malformed refuses the whole link ("This link isn't 
 fields are ignored (so the contract can grow). A duplicate field: the first one wins.
 
 **What the link never carries:** the id server's address and the id server's public key. They come from the page's allow-list entry that
-`relay` selects, so a link can never both name a relay and say whom to trust there. (Mestra today sends `relay=` from `relayUrl`;
-that stays valid.)
+`relay` selects, so a link can never both name a relay and say whom to trust there. (A server sends `relay=` from the relay's public relay address.)
 
-The broker's start answer (`remote-install` branch) also has `idUrl`, `relayUrl`, `relayKey`: the page does not take the id server or key from the link
-(section 2), so only `relayUrl` goes into `relay`, and `config.json`'s `relays` entry must match what the server's `MESTRA_REMOTE_RELAY_ADDR` / `MESTRA_REMOTE_RELAY_KEY`
-make (`wss://<addr>/ws/id`, `wss://<addr>/ws/relay`, the key). Changing the relay means changing both. A link whose ticket expired more than 2 minutes ago is refused without
+The broker's start answer also has `idUrl`, `relayUrl`, `relayKey`: the page does not take the id server or key from the link
+(section 2), so only `relayUrl` goes into `relay`, and `config.json`'s `relays` entry must match the relay the server is set up with
+(`wss://<addr>/ws/id`, `wss://<addr>/ws/relay`, the key). Changing the relay means changing both. A link whose ticket expired more than 2 minutes ago is refused without
 connecting (the allowance is for a fast laptop clock; the screen enforces the real expiry).
 
-## 3. Changes the Mestra side makes (`viewerLink`, `remoteApi.ts`)
+## 3. What the server side does when it makes a link
 
-* Add `hostKey` (broker response `hostKey`), and `ends`, `limit`, `name`, `org`, `approval`, `idle`, `back` as above. `session` is the session id.
+* Add `hostKey` (the broker's `hostKey`), and `ends`, `limit`, `name`, `org`, `approval`, `idle`, `back` as above. `session` is the session id.
 * `viewerUrl` (the page's address) is the page's origin with `/` and no fragment.
 * Open with `noopener`. Keep the "blocked tab" fallback.
-* The page never calls Mestra: when the person presses End, or the page ends the session at `ends`/`idle`, it only disconnects from the screen. Mestra must close the session
+* The page never calls the server: when the person presses End, or the page ends the session at `ends`/`idle`, it only disconnects from the screen. The server must close the session
   record from the host's report (otherwise the screen stays "in use"/`session_open` until the record times out).
-* Nothing from the link is ever sent to Mestra by the page; the page does not call the Mestra API. End/cancel are the host's own
+* Nothing from the link is ever sent to the server by the page; the page does not call the server's API. End/cancel are the host's own
   disconnect (the session record ends when the host reports it).
 
 ## 4. The page's own configuration (`config.json`, next to `index.html`)
@@ -85,6 +86,12 @@ Set by whoever serves the page, never by a link:
 The server's CSP `connect-src` must list the same relay origins (and nothing else): `page/headers.mjs` (`node page/headers.mjs config.json` prints every header, including `Strict-Transport-Security`). The page refuses to connect to a relay that is
 not in `relays`, and the browser would refuse it anyway. A relay URL may be `ws://` only for `localhost`, `127.0.0.1` or `[::1]`.
 
+**Hosting.** The page is plain static files (`index.html`, `viewer.js`, `viewer.css`, `theme.css`, `config.json`, `source/`) that run on any static host, on their own origin, **apart from the relay**
+(the page and the relay should not share a machine: whoever controls the web server can change the page). Nothing depends on Caddy or any server software. The only requirement is the set of response
+headers in **`headers.json`**, which the build writes beside the page from `config.json` (the CSP's `connect-src` lists exactly the configured relay origins). The build also writes the same list as
+`_headers` (Cloudflare Pages and Netlify format) and `headers.caddy`; a host that is configured by hand copies from `headers.json`, and `node page/check-caddy.mjs <Caddyfile> headers.json` holds a
+Caddyfile to it (the test relay's Caddyfile is checked by its build script). The relay needs no change to serve a page elsewhere: the page's `connect-src` names the relay's `wss://` origin.
+
 **Source and licences.** The build (`scripts/build-page.mjs`) refuses a dirty git tree, writes `source/viewer.tar.gz` (an export of the committed files the licence needs, no
 git history), `source/LICENSES.txt` (the notice plus the full licence text of every bundled package and the icons) and, with `--host-repo`, the host source for **one exact
 commit** under `source/host/<version>-<commit>.tar.gz` with its licence texts, and lists it in `links.hostBuilds`. The page shows the host source only when the version the
@@ -99,11 +106,13 @@ archive holds a private address, ssh detail, key file or any name on the operato
 | no fragment after a reload or Back (the fragment was removed on purpose) | "This link has been used": a ticket is single use, so a new session has to be started from the screen's page |
 | ticket's `expires` has passed | "This link has expired" (no connection made) |
 | host key differs | "Stopped: this might not be your screen" (R-201), ticket not sent |
-| host refuses the ticket (used, expired, wrong screen) | "This link has been used" |
-| someone at the screen pressed Don't allow | "The screen said no" |
+| host refuses the ticket (used, expired, wrong screen, on hold) | "The screen refused the session" (R-203) |
+| the screen refused permission | "The screen did not allow it" |
 | `approval` wait runs out | "Nobody answered at the screen" |
 | host or relay unreachable / offline | "The screen didn't answer" (R-104) |
-| the host ends the session | "Ended at the screen or by <operator>" |
+| the host ends the session | "Ended at the screen or by <operator>", with the reason the screen gave; a host "Timeout" reads "The screen lost contact with you" |
+| the link is not signed (and the config does not allow test links) | "This link isn't signed" (R-205) |
+| the signature, origin or ticket binding fails | "Stopped: this link can't be trusted" (R-204), nothing connected |
 | the connection drops mid-session | "The connection was lost" (R-310). A ticket cannot be reused, so there is no silent reconnect |
 | `VideoDecoder`/WebCodecs missing | "This browser can't show the picture" |
 
@@ -140,3 +149,117 @@ Decoded full link: `mode=control`, `relay=wss://remote.example.org/ws/relay`, `s
 
 Refused (each gives "This link isn't complete" and no connection): no `ticket`; `ticket` of the wrong length or with `=` padding; `host=a/b`;
 `mode=shell`; no `mode`; `relay=https://x`; no `hostKey`; `hostKey=` (empty); `hostKey=AAAA`; `hostKey` with `=` padding; `v=2`; `session=nope`; `ends=-5`; `back=http://a.b/`.
+
+## 7. The signed details block (what makes the names and the host key trustworthy)
+
+Everything in the fragment above is unsigned text: anyone who can mint a ticket on the same relay can write a link with their own `host`, `hostKey` and any
+`name`, and a person would type a password into the wrong screen under a trusted name. So the server **signs the facts the page relies on**, the page verifies
+them against public keys in its own `config.json` **before it opens any socket**, and only then shows a name as verified.
+
+### 7.1 The link
+
+A signed link carries exactly these fields, and the page reads nothing else from it (every other field, even a well-formed `host=` or `hostKey=`, is ignored):
+
+| Name | Value |
+| --- | --- |
+| `ticket` | as in section 2 |
+| `details` | base64url (no padding) of the UTF-8 bytes of the details JSON (7.2). The bytes are signed exactly as they travel; the page parses the bytes it verified, so key order and spacing are not rules. At most 6000 characters. |
+| `sig` | base64url (no padding) of the 64-byte ed25519 signature (7.3): 86 characters |
+| `kid` | optional: the id of the signing key in the page's `linkKeys` (a hint; without it every listed key is tried) |
+
+### 7.2 The details (a JSON object)
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `v` | yes | the number `1` |
+| `host` | yes | the screen's id on the relay, as section 2 |
+| `hostKey` | yes | the host's pinned ed25519 public key, base64url, 43 characters (as section 2): signed, so an impostor cannot swap it |
+| `relay` | yes | the relay's public relay address (`wss://.../ws/relay`); must still equal an entry of the page's allow-list |
+| `mode` | yes | `view` or `control` |
+| `origin` | yes | the viewer page's origin exactly as the browser reports it (`https://remote.example.org`, no path, no trailing slash): a link made for one viewer does not open on another |
+| `ticketHash` | yes | base64url (no padding) of SHA-256 of the ticket's ASCII text: the block belongs to this ticket only |
+| `name`, `org` | no | the screen's and organisation's names, shown as verified |
+| `session` | no | the session id (UUID) |
+| `ends` | no | Unix seconds: the session's hard end |
+| `limit`, `idle`, `approval` | no | seconds: maximum length, idle limit, on-site approval wait (as section 2) |
+| `back` | no | the return address: `https://`; still only used if its origin is in the page's `returnOrigins` |
+
+Numbers are JSON integers. Unknown keys are ignored. Any required key missing or malformed refuses the link.
+
+### 7.3 The signature
+
+```
+message   = UTF8("mestra-remote-link-v1") || 0x00 || detailsBytes
+signature = Ed25519(secretKey, message)          // RFC 8032, pure Ed25519 (no prehash, no context)
+```
+
+The domain string `mestra-remote-link-v1` and the zero byte keep this key from ever signing anything else. In Go: `ed25519.Sign(priv, append([]byte("mestra-remote-link-v1\x00"), detailsBytes...))`
+and `ed25519.Verify(pub, sameMessage, sig)`. The page uses `nacl.sign.detached`, which is the same function.
+
+### 7.4 The page's side (`config.json`)
+
+```json
+{ "linkKeys": [ { "id": "2026-12", "key": "<ed25519 public key, base64url, 43 characters>" } ] }
+```
+
+`linkKeys` is a list so a key can be rotated: add the new key, switch the server to it, remove the old one later. The page does these checks in this order and stops at the first failure
+("Stopped: this link can't be trusted", R-204, nothing connected, nothing sent):
+
+1. `sig` is 64 bytes and verifies over the message of 7.3 with at least one listed key (only the key named by `kid`, if given).
+2. The details are UTF-8 JSON, `v` is `1`, every required key is present and well formed.
+3. `origin` equals the page's own origin (`location.origin`).
+4. `ticketHash` equals the hash of the `ticket` in this link.
+
+Then the values in the details **replace** whatever else is in the link: the page connects to `host`, pins `hostKey`, picks the relay named by `relay` from its allow-list, and shows `name` and `org` as verified.
+
+**Unsigned links.** A production `config.json` has `linkKeys` and **no** `allowUnsigned`; an unsigned link is refused ("This link isn't signed", R-205). A config with neither `linkKeys` nor
+`"allowUnsigned": true` is refused as not set up. Only an explicit `"allowUnsigned": true` (a test setting, never for production) lets the old flat link of section 2 open, and then the bar shows
+**"Unverified test link"** for the whole session and names are not claimed to be verified. Even a verified name sits beside what the screen reports about itself.
+
+### 7.5 Fixed test vectors
+
+Ed25519 is deterministic, so these are fixed. Signing key seed (hex, 32 bytes of 0x07):
+
+```
+0707070707070707070707070707070707070707070707070707070707070707
+```
+
+Public key (`linkKeys[0].key`, base64url):
+
+```
+6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw
+```
+
+The ticket and `hostKey` are the vectors of section 6; the viewer's origin is `https://remote.example.org`. `ticketHash` (SHA-256 of the section 6 ticket, base64url):
+
+```
+Nv5cPtmrkTySl-Zsb0rvQjoa8LsBlNpjEiIykLA75w8
+```
+
+Details JSON (exactly these bytes):
+
+```
+{"v":1,"host":"123456789","hostKey":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk","relay":"wss://remote.example.org/ws/relay","name":"Kingsway L1 lobby","org":"Harbour & Vine","mode":"control","session":"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d","ends":1800003600,"limit":3600,"idle":600,"approval":60,"back":"https://app.example.org/screens/123","origin":"https://remote.example.org","ticketHash":"Nv5cPtmrkTySl-Zsb0rvQjoa8LsBlNpjEiIykLA75w8"}
+```
+
+`details` (base64url of those bytes):
+
+```
+eyJ2IjoxLCJob3N0IjoiMTIzNDU2Nzg5IiwiaG9zdEtleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyZWxheSI6IndzczovL3JlbW90ZS5leGFtcGxlLm9yZy93cy9yZWxheSIsIm5hbWUiOiJLaW5nc3dheSBMMSBsb2JieSIsIm9yZyI6IkhhcmJvdXIgJiBWaW5lIiwibW9kZSI6ImNvbnRyb2wiLCJzZXNzaW9uIjoiMGExYjJjM2QtNGU1Zi00YTZiLThjN2QtOWUwZjFhMmIzYzRkIiwiZW5kcyI6MTgwMDAwMzYwMCwibGltaXQiOjM2MDAsImlkbGUiOjYwMCwiYXBwcm92YWwiOjYwLCJiYWNrIjoiaHR0cHM6Ly9hcHAuZXhhbXBsZS5vcmcvc2NyZWVucy8xMjMiLCJvcmlnaW4iOiJodHRwczovL3JlbW90ZS5leGFtcGxlLm9yZyIsInRpY2tldEhhc2giOiJOdjVjUHRtcmtUeVNsLVpzYjBydlFqb2E4THNCbE5wakVpSXlrTEE3NXc4In0
+```
+
+`sig` (base64url, over `"mestra-remote-link-v1" || 0x00 || details bytes`):
+
+```
+eZjG9vv_Ijj0Y6HQdh6fjvT5gXKTlmnjVebLsuWyEYz2MjgsvMrErxXs1GQ9T38O6InvC5waOTkU3AbW_kchCw
+```
+
+The signed link (the fragment after `#`):
+
+```
+ticket=AgobLD1OX0prjH2eDxorPE2qqqqqu7tMzI3d7u7u7u7uASNFZ4mrTN6PASNFZ4mrzQMAAAAAa0nSAAAAAABrSdMsBwcHBwcHBwcHBwcHBwcHBwFU0KzAbkmut_UMvJoBHQx6lS3d1bnB2pgFPEdFMOtH9X1o_RL_7AM_joMbbiSYA3PZry1maJyCGXLhnvfRD8QK&details=eyJ2IjoxLCJob3N0IjoiMTIzNDU2Nzg5IiwiaG9zdEtleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyZWxheSI6IndzczovL3JlbW90ZS5leGFtcGxlLm9yZy93cy9yZWxheSIsIm5hbWUiOiJLaW5nc3dheSBMMSBsb2JieSIsIm9yZyI6IkhhcmJvdXIgJiBWaW5lIiwibW9kZSI6ImNvbnRyb2wiLCJzZXNzaW9uIjoiMGExYjJjM2QtNGU1Zi00YTZiLThjN2QtOWUwZjFhMmIzYzRkIiwiZW5kcyI6MTgwMDAwMzYwMCwibGltaXQiOjM2MDAsImlkbGUiOjYwMCwiYXBwcm92YWwiOjYwLCJiYWNrIjoiaHR0cHM6Ly9hcHAuZXhhbXBsZS5vcmcvc2NyZWVucy8xMjMiLCJvcmlnaW4iOiJodHRwczovL3JlbW90ZS5leGFtcGxlLm9yZyIsInRpY2tldEhhc2giOiJOdjVjUHRtcmtUeVNsLVpzYjBydlFqb2E4THNCbE5wakVpSXlrTEE3NXc4In0&sig=eZjG9vv_Ijj0Y6HQdh6fjvT5gXKTlmnjVebLsuWyEYz2MjgsvMrErxXs1GQ9T38O6InvC5waOTkU3AbW_kchCw
+```
+
+A Go implementation must produce the same `sig` from the seed and details bytes, and must see the page refuse each of these: the same link opened at origin `https://evil.example`; the same `details` and `sig`
+with the last character of the ticket changed; one character of `details` changed; `sig` made without the domain string; a key list that does not contain the public key above.
+`test/page/signed.test.ts` runs all of these against the page's reader.

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 // @ts-expect-error plain .mjs
-import { csp, headersFor } from '../../page/headers.mjs';
+import { csp, headersFor, headersFile, toCaddy, toNetlify } from '../../page/headers.mjs';
 
 const cfg = { relays: [{ idUrl: 'wss://a.example/ws/id', relayUrl: 'wss://a.example/ws/relay' }, { idUrl: 'wss://b.example:8443/ws/id', relayUrl: 'wss://b.example:8443/ws/relay' }] };
 describe('headers and markup', () => {
@@ -34,5 +34,11 @@ describe('headers and markup', () => {
   it('the shipped theme names no brand and no font file', () => {
     const t = readFileSync(new URL('../../page/theme.css', import.meta.url), 'utf8');
     expect(t).not.toMatch(/mestra|inter\b|rustdesk/i);
+  });
+  it('the machine-readable list holds every header, and the Caddy and Netlify forms come from it', () => {
+    const f = headersFile(cfg) as { headers: { name: string; value: string }[] };
+    expect(f.headers.map((h) => h.name)).toEqual(expect.arrayContaining(['Content-Security-Policy', 'Strict-Transport-Security', 'Referrer-Policy', 'X-Content-Type-Options', 'Cache-Control']));
+    expect(Object.fromEntries(f.headers.map((h) => [h.name, h.value]))).toEqual(headersFor(cfg));
+    for (const h of f.headers) { expect(toCaddy(f)).toContain(`${h.name} ${JSON.stringify(h.value)}`); expect(toNetlify(f)).toContain(`  ${h.name}: ${h.value}`); }
   });
 });

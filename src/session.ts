@@ -377,8 +377,11 @@ export async function connect(o: ConnectOptions): Promise<Session> {
     setLetGo(v) {
       if (v === letGo) return;
       letGo = v;
-      if (v) keys.releaseAll();
-      const s = stream; if (!s || state !== 'connected' || !caps.input) return;
+      const s = stream;
+      // Every held key is released BEFORE the screen is told to ignore input, or its release would be dropped and the key stay down there.
+      const releases = v ? keys.releaseAll() : [];
+      if (!s || state !== 'connected' || !caps.input) return;
+      for (const m of releases) trySend(s, m);
       const O = hbb.OptionMessage.BoolOption;
       trySend(s, { misc: { option: { disable_keyboard: v ? O.Yes : O.No, ...(caps.clipboard ? { disable_clipboard: v ? O.Yes : O.No } : {}) } } });
     },

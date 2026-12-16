@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
 import { zstdCompressSync } from 'node:zlib';
-import { clipboardMessage, clipboardText, incomingClipboardText, MAX_CLIPBOARD_BYTES, zstdDeclaredSize } from '../src/clipboard.js';
+import { clipboardMessage, clipboardText, incomingClipboardText, MAX_CLIPBOARD_BYTES, zstdDeclaredSize, zstdFrameSizes } from '../src/clipboard.js';
 import { hbb } from '../src/proto.js';
 
 const T = hbb.ClipboardFormat.Text;
@@ -55,5 +55,28 @@ describe('clipboard limits against a hostile screen', () => {
   });
   it('ordinary compressed text still reads', () => {
     expect(clipboardText({ format: T, compress: true, content: new Uint8Array(zstdCompressSync(Buffer.from('hello hello hello'))) })).toBe('hello hello hello');
+  });
+  // A small honest frame, then a frame that declares a window of 2^30 (empty last raw block): 10 + 9 = 19 bytes.
+  const small = new Uint8Array(zstdCompressSync(Buffer.from('a')));
+  const hostileFrame = (windowExp: number) => new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00, windowExp << 3, 0x01, 0x00, 0x00]);
+  const cat = (...a: Uint8Array[]) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of a) { o.set(x, p); p += x.length; } return o; };
+  it('a hostile frame hidden behind a small one is refused (19 bytes)', () => {
+    const m = cat(small, hostileFrame(20)); expect(m.length).toBe(19);
+    expect(zstdFrameSizes(m)).toEqual([1, 2 ** 30]);
+    expect(clipboardText({ format: T, compress: true, content: m })).toBeNull();
+  });
+  it('several frames with hostile ones late are refused (49 bytes: four small frames, then a 4 GiB window)', () => {
+    const m = cat(small, small, small, small, hostileFrame(22)); expect(m.length).toBe(49);
+    expect(clipboardText({ format: T, compress: true, content: m })).toBeNull();
+    expect(zstdFrameSizes(cat(small, hostileFrame(24)))!.at(-1)).toBeGreaterThan(MAX_CLIPBOARD_BYTES);
+  });
+  it('skippable frames are stepped over, and two honest frames still read', () => {
+    const skip = new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 2, 0, 0, 0, 9, 9]);
+    expect(zstdFrameSizes(cat(skip, small))).toEqual([1]);
+    expect(clipboardText({ format: T, compress: true, content: cat(small, small) })).toBe('aa');
+  });
+  it('a truncated or reserved-block frame is refused', () => {
+    expect(zstdFrameSizes(small.subarray(0, 8))).toBeNull();
+    expect(zstdFrameSizes(new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x07, 0x00, 0x00]))).toBeNull();
   });
 });

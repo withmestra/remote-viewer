@@ -37,6 +37,8 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 .v-name { flex: 1 1 0; min-width: 0; line-height: 1.25; }
 .v-logo-wrap:not([hidden]) + .v-name { padding-left: 14px; border-left: 1px solid var(--rv-line-2); }
 .v-name strong { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v-test { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--rv-warn-bg); color: var(--rv-warn); border: 1px solid var(--rv-warn-line); }
+.v-test[hidden] { display: none; }
 .v-name span { display: block; font-size: 13px; color: var(--rv-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .v-tools { display: flex; align-items: center; gap: 8px 12px; flex: none; }
 #end, #cancel { order: 5; }

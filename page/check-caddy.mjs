@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// node page/check-caddy.mjs Caddyfile config.json : fails unless the Caddyfile's Content-Security-Policy is exactly the one this config needs.
+// node page/check-caddy.mjs Caddyfile headers.json|config.json : fails unless the Caddyfile serves every header of the machine-readable list, with exactly its value.
 import { readFileSync } from 'node:fs';
-import { csp } from './headers.mjs';
+import { headersFile } from './headers.mjs';
 const text = readFileSync(process.argv[2], 'utf8');
-const want = csp(JSON.parse(readFileSync(process.argv[3], 'utf8')));
-const m = text.match(/Content-Security-Policy\s+"([^"]+)"/);
-if (!m || m[1] !== want) { console.error(`Caddyfile CSP differs.\n have: ${m?.[1]}\n want: ${want}`); process.exit(1); }
-for (const h of ['Referrer-Policy "no-referrer"', 'X-Content-Type-Options "nosniff"', 'Strict-Transport-Security "max-age=31536000; includeSubDomains"']) if (!text.includes(h)) { console.error(`Caddyfile lacks ${h}`); process.exit(1); }
-console.log('Caddyfile headers match the config');
+const j = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+const want = j.headers ?? headersFile(j).headers;
+const bad = [];
+for (const h of want) {
+  const m = text.match(new RegExp(`^\\s*${h.name.replace(/[-]/g, '\\-')}\\s+"([^"]*)"`, 'm'));
+  if (!m) bad.push(`${h.name}: missing`); else if (m[1] !== h.value) bad.push(`${h.name}: have ${m[1]}\n   want ${h.value}`);
+}
+if (bad.length) { console.error(`Caddyfile differs from the header list:\n ${bad.join('\n ')}`); process.exit(1); }
+console.log(`Caddyfile serves all ${want.length} headers of the list`);

@@ -10,7 +10,8 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync, rmSyn
 import { gzipSync } from 'node:zlib';
 import { join, extname, dirname, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { PRIVATE_PATTERNS, denyNames, grepArgs } from './private-scan.mjs';
+import { headersFile, toCaddy, toNetlify } from '../page/headers.mjs';
+import { PRIVATE_PATTERNS, denyNames, grepArgs, requireDenyNames } from './private-scan.mjs';
 
 const arg = (k) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : undefined; };
 const flag = (k) => process.argv.includes(k);
@@ -18,8 +19,9 @@ const die = (msg) => { console.error(`build-page: ${msg}`); process.exit(1); };
 const out = arg('--out') ?? 'dist-page';
 const dev = flag('--dev');
 const denyFile = arg('--deny-names') ?? process.env.PRIVATE_DENY_NAMES;
-if (!dev && !denyFile) console.warn('warning: no --deny-names list (or PRIVATE_DENY_NAMES): internal machine and user names are not checked, only addresses, ssh details and key files');
-const PATTERNS = [...PRIVATE_PATTERNS, ...denyNames(denyFile)];
+let denied = [];
+if (!dev) { try { denied = requireDenyNames(denyFile); } catch (e) { die(e.message); } } else denied = denyNames(denyFile);
+const PATTERNS = [...PRIVATE_PATTERNS, ...denied];
 const gitIn = (dir, ...a) => { try { return execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 }).trim(); } catch { return null; } };
 const state = (dir) => ({ commit: gitIn(dir, 'rev-parse', 'HEAD'), short: gitIn(dir, 'rev-parse', '--short', 'HEAD'), dirty: (gitIn(dir, 'status', '--porcelain') ?? 'x') !== '' });
 const me = state('.');
@@ -106,11 +108,17 @@ if (hostRepo) {
   const found = ['LICENSE', 'LICENCE', 'NOTICE', 'rustdesk/LICENCE', 'rustdesk/THIRD-PARTY-LICENCES.txt', 'docs/dependencies-licences.md', 'docs/git-dependency-licences.txt', 'mestra-host/NOTICE'].filter((f) => existsSync(join(hostRepo, f)));
   if (!found.some((f) => /(^|\/)LICEN[CS]E$/.test(f))) die('the host repo has no LICENSE or LICENCE file');
   writeFileSync(join(out, 'source', 'host', `${base}-LICENCES.txt`), found.map((f) => `${'='.repeat(78)}\n${f}\n${'='.repeat(78)}\n${readFileSync(join(hostRepo, f), 'utf8').trim()}\n`).join('\n'));
-  config.links = { ...config.links, hostBuilds: [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-LICENCES.txt` }] };
+  const builds = [{ version: hostVersion, commit: h.commit, source: dev ? '' : `source/host/${base}.tar.gz`, licences: `source/host/${base}-LICENCES.txt` }];
+  writeFileSync(join(out, 'source', 'host', 'versions.txt'), `Published host source, by the version and commit a screen reports (version+commit).\n\n${builds.map((b) => `${b.version}+${b.commit.slice(0, 12)}  commit ${b.commit}  ${b.source || '(not archived in a dev build)'}  ${b.licences}`).join('\n')}\n`);
+  config.links = { ...config.links, hostBuilds: builds, hostVersions: 'source/host/versions.txt' };
   config.links.hostSource = config.links.hostSource ?? 'source/host/'; config.links.hostLicences = config.links.hostLicences ?? 'source/host/';
 }
 config.links = { viewerSource: 'source/viewer.tar.gz', viewerLicences: 'source/LICENSES.txt', hostSource: 'source/', hostLicences: 'source/', ...config.links };
 writeFileSync(join(out, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
+// The headers the page must be served with, in one machine-readable file and two ready-made forms. The page is plain static files: any host can serve it, on its own origin,
+// apart from the relay, by copying these headers (docs/hosted-page-contract.md, section 4).
+const hf = headersFile(config);
+writeFileSync(join(out, 'headers.json'), `${JSON.stringify(hf, null, 2)}\n`); writeFileSync(join(out, '_headers'), toNetlify(hf)); writeFileSync(join(out, 'headers.caddy'), toCaddy(hf));
 // The served files themselves carry nothing private either.
 for (const f of readdirSync(out)) if (['.json', '.html', '.css', '.js', '.svg', '.txt'].includes(extname(f))) {
   const t = readFileSync(join(out, f), 'utf8');

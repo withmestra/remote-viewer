@@ -4,6 +4,7 @@
   "relays": [
     { "idUrl": "wss://relay.example.org/ws/id", "relayUrl": "wss://relay.example.org/ws/relay", "serverKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }
   ],
+  "linkKeys": [{ "id": "example", "key": "6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw" }],
   "returnOrigins": [],
   "links": {
     "viewerSource": "source/viewer.tar.gz",

@@ -31,6 +31,21 @@ describe('the private list of names', () => {
   });
 });
 
+describe('a release build needs the private list', () => {
+  it('refuses a missing, unreadable or empty list, accepts one with patterns; and the build script calls it before anything else', async () => {
+    // @ts-expect-error plain .mjs
+    const { requireDenyNames } = await import('../scripts/private-scan.mjs');
+    const { writeFileSync, mkdtempSync, readFileSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+    const d = mkdtempSync(join(tmpdir(), 'deny-')); const empty = join(d, 'e.txt'); writeFileSync(empty, '# only a comment\n'); const good = join(d, 'g.txt'); writeFileSync(good, 'lab-box\n');
+    expect(() => requireDenyNames(undefined)).toThrow(/needs the private-name list/);
+    expect(() => requireDenyNames(join(d, 'nope.txt'))).toThrow(/cannot be read/);
+    expect(() => requireDenyNames(empty)).toThrow(/no patterns/);
+    expect(requireDenyNames(good)).toHaveLength(1);
+    const script = readFileSync(new URL('../scripts/build-page.mjs', import.meta.url), 'utf8');
+    expect(script).toMatch(/if \(!dev\) \{ try \{ denied = requireDenyNames\(denyFile\)/);
+  });
+});
+
 describe('the tracked source', () => {
   it('holds none of it (what build-page.mjs would archive)', () => {
     const found: string[] = [];

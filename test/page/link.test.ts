@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { backUrl, parseConfig, pickRelay } from '../../page/src/config.js';
+import { backUrl, hostBuildFor, parseConfig, pickRelay, splitHostVersion } from '../../page/src/config.js';
 import { consumeFragment, parseFragment } from '../../page/src/link.js';
 import { FULL, HOST_KEY, MINIMAL, RELAY, SESSION, TICKET } from './vectors.js';
 
@@ -65,7 +65,7 @@ describe('parseFragment', () => {
   ])('refuses %s', (_n, frag, field) => { expect(parseFragment(frag)).toEqual({ ok: false, why: 'malformed', field }); });
   it('ignores unknown fields and trims long names', () => {
     const r = parseFragment(`${MINIMAL}&future=1&name=${'x'.repeat(500)}`);
-    expect(r.ok && r.link.name!.length).toBe(80); expect(r.ok && 'future' in r.link).toBe(false);
+    expect(r.ok && 'link' in r && r.link.name!.length).toBe(80); expect(r.ok && 'link' in r && 'future' in r.link).toBe(false);
   });
   it('a relay on this machine may use ws://', () => {
     expect(parseFragment(`${MINIMAL}&relay=${encodeURIComponent('ws://127.0.0.1:21118/ws/relay')}`).ok).toBe(true);
@@ -74,7 +74,7 @@ describe('parseFragment', () => {
   it('name and org lose control, format and bidirectional characters, and fold whitespace', () => {
     const evil = 'Lobby\u202e txt.exe\u0000\u200b\n\t  two\u2066x';
     const r = parseFragment(`${MINIMAL}&name=${encodeURIComponent(evil)}&org=${encodeURIComponent('\u202eAcme\u2069')}`);
-    expect(r.ok && r.link.name).toBe('Lobby txt.exe two x'); expect(r.ok && r.link.org).toBe('Acme');
+    expect(r.ok && 'link' in r && r.link.name).toBe('Lobby txt.exe two x'); expect(r.ok && 'link' in r && r.link.org).toBe('Acme');
   });
   it('the doc lists the same vectors', () => {
     const doc = readFileSync(new URL('../../docs/hosted-page-contract.md', import.meta.url), 'utf8');
@@ -83,7 +83,7 @@ describe('parseFragment', () => {
 });
 
 describe('the relay allow-list', () => {
-  const raw = { product: 'P', relays: [{ idUrl: 'wss://a.example/ws/id', relayUrl: 'wss://a.example/ws/relay', serverKey: Buffer.alloc(32, 1).toString('base64') }, { idUrl: 'wss://b.example/ws/id', relayUrl: 'wss://b.example/ws/relay/', serverKey: Buffer.alloc(32, 2).toString('base64') }], links: { viewerSource: 'x', viewerLicences: 'x', hostSource: 'x', hostLicences: 'x' }, returnOrigins: ['https://app.example.org'] };
+  const raw = { product: 'P', allowUnsigned: true, relays: [{ idUrl: 'wss://a.example/ws/id', relayUrl: 'wss://a.example/ws/relay', serverKey: Buffer.alloc(32, 1).toString('base64') }, { idUrl: 'wss://b.example/ws/id', relayUrl: 'wss://b.example/ws/relay/', serverKey: Buffer.alloc(32, 2).toString('base64') }], links: { viewerSource: 'x', viewerLicences: 'x', hostSource: 'x', hostLicences: 'x' }, returnOrigins: ['https://app.example.org'] };
   const cfg = parseConfig(raw)!;
   it('a link without a relay gets the default', () => expect(pickRelay(cfg, undefined)).toBe(cfg.relays[0]));
   it('a link that names a listed relay gets that entry (trailing slash ignored)', () => { expect(pickRelay(cfg, 'wss://b.example/ws/relay')).toBe(cfg.relays[1]); });
@@ -97,5 +97,18 @@ describe('the relay allow-list', () => {
   it('back goes only to a listed origin over https', () => {
     expect(backUrl(cfg, 'https://app.example.org/screens/1')).toBe('https://app.example.org/screens/1');
     expect(backUrl(cfg, 'https://evil.example/')).toBeNull(); expect(backUrl(cfg, undefined)).toBeNull();
+  });
+});
+
+describe('the host build the page may call exact', () => {
+  const cfg = parseConfig({ product: 'P', allowUnsigned: true, relays: [{ idUrl: 'wss://a.example/ws/id', relayUrl: 'wss://a.example/ws/relay', serverKey: Buffer.alloc(32, 1).toString('base64') }],
+    links: { viewerSource: 'x', viewerLicences: 'x', hostSource: 'x', hostLicences: 'x', hostBuilds: [{ version: '1.5.5', commit: 'abcdef0123456789abcdef0123456789abcdef01', source: 's', licences: 'l' }] } })!;
+  it('splits version and commit', () => {
+    expect(splitHostVersion('1.5.5+ABCDEF0123')).toEqual({ version: '1.5.5', commit: 'abcdef0123' }); expect(splitHostVersion('1.5.5')).toEqual({ version: '1.5.5' }); expect(splitHostVersion('1.5.5+xyz')).toEqual({ version: '1.5.5+xyz' });
+  });
+  it('exact only when a commit is reported and published', () => {
+    expect(hostBuildFor(cfg, '1.5.5+abcdef0123456').exact).toBe(true);
+    expect(hostBuildFor(cfg, '1.5.5').exact).toBe(false); expect(hostBuildFor(cfg, '1.5.5').build).toBeNull();
+    expect(hostBuildFor(cfg, '1.5.5+1111111').exact).toBe(false); expect(hostBuildFor(cfg, '1.5.5+1111111').commit).toBe('1111111');
   });
 });

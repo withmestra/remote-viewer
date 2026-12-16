@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fragment, bootAt } from './boot.js'; // must stay the first import: it removes the fragment from the address
 import { connect, attachCanvasInput, parseTicketInfo, type Session, type ViewerError } from '../../src/index.js';
+import { verifyLink } from './signed.js';
 import { cleanText, consumeFragment, parseFragment, type Link } from './link.js';
 import { backUrl, parseConfig, pickRelay, type Config } from './config.js';
 import { describe, initial, lengthText, type Ending, type Failure, type Model, type StepName } from './state.js';
@@ -13,7 +14,8 @@ const CLOCK_SKEW_MS = 120_000;
 const FIRST_PICTURE_MS = 15_000;
 /** The screen's own receive timeout is 30 s; a short drop in the network should not cost a new session. */
 const SILENCE_MS = 30_000;
-const m: Model = initial();
+/** Replaced whole for every link: nothing of an earlier session can carry over. */
+let m: Model = initial();
 let cfg: Config | null = null;
 let session: Session | null = null;
 let detachInput: (() => void) | null = null;
@@ -32,18 +34,19 @@ const finish = (e: Ending) => { if (m.phase === 'ended') return; detachInput?.()
 const actions: Actions = {
   end() { m.endConfirm = true; render(); },
   confirmEnd() { userEnded = true; finish('you'); },
-  keepGoing() { m.endConfirm = false; render(); },
+  keepGoing() { m.endConfirm = false; render(); refocus(); },
   cancel() { userEnded = true; abort.abort(); finish('you'); },
   mode(k) {
     if (!session?.capabilities.input) return;
-    m.letGo = k === 'view'; session.setLetGo(m.letGo);
-    if (m.letGo) { detachInput?.(); detachInput = null; } else if (!detachInput) { detachInput = attachCanvasInput(canvas, session); m.hint = true; }
+    m.letGo = k === 'view';
+    // Input is detached first (held keys and buttons are released while the screen still listens), then the screen is told to ignore input.
+    if (m.letGo) { detachInput?.(); detachInput = null; session.setLetGo(true); } else { session.setLetGo(false); if (!detachInput) { detachInput = attachCanvasInput(canvas, session); m.hint = true; } }
     render(); if (!m.letGo) refocus();
   },
   key(k) { session?.sendSpecialKey(k); refocus(); },
-  clipboard() { void session?.syncClipboard(); },
+  clipboard() { void session?.syncClipboard(); refocus(); },
   fullscreen() { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); refocus(); },
-  size() { m.actual = !m.actual; render(); },
+  size() { m.actual = !m.actual; render(); refocus(); },
   gotIt() { m.hint = false; render(); canvas.focus({ preventScroll: true }); },
   stay() { lastActivity = Date.now(); m.idleLeft = undefined; render(); },
   licences(open) { m.licences = open; render(); if (!open) document.getElementById('open-lic')?.focus(); },
@@ -112,8 +115,18 @@ async function start(text: string, first: boolean) {
     if (parsed.why === 'empty') return fail(navType === 'reload' || navType === 'back_forward' ? 'used' : 'nolink');
     return fail('badlink');
   }
-  link = parsed.link; m.name = link.name; m.org = link.org; m.mode = link.mode; m.approval = undefined;
   if (!cfg) return fail('config');
+  // Before anything else is read or any socket opened: a signed link is verified against the page's own keys and replaced by what was signed;
+  // an unsigned link is refused unless the page's config explicitly allows test links.
+  if ('signed' in parsed) {
+    const v = verifyLink(parsed.signed, cfg.linkKeys ?? [], location.origin);
+    if (!v.ok) return fail('untrusted');
+    link = v.link; m.verified = true;
+  } else {
+    if (cfg.allowUnsigned !== true) return fail('unsigned');
+    link = parsed.link; m.testLink = true;
+  }
+  m.name = link.name; m.org = link.org; m.mode = link.mode; m.approval = undefined;
   setBack(backUrl(cfg, link.back));
   if (!hasVideo) return fail('browser');
   const relay = pickRelay(cfg, link.relay);
@@ -158,7 +171,7 @@ async function start(text: string, first: boolean) {
   m.viewOnly = link.mode === 'control' && !session.capabilities.input;
   m.mode = session.capabilities.input ? 'control' : 'view'; m.clipboard = session.capabilities.clipboard;
   const pi = session.peerInfo;
-  setHostVersion(typeof pi.version === 'string' ? cleanText(pi.version, 40) : '');
+  setHostVersion(typeof pi.version === 'string' ? cleanText(pi.version, 60) : '');
   m.screenName = typeof pi.hostname === 'string' && pi.hostname ? cleanText(pi.hostname, 40) : undefined;
   render();
   if (session.capabilities.input) detachInput = attachCanvasInput(canvas, session);
@@ -168,7 +181,7 @@ async function start(text: string, first: boolean) {
     if (m.phase === 'ended' || m.phase === 'failed') return;
     if (err === null) return finish(pendingEnding ?? 'you');
     const why = /^host closed the session: (.*)$/.exec(err.message);
-    if (why) { m.reason = cleanText(why[1]!, 40) || undefined; return finish('screen'); }
+    if (why) { m.reason = cleanText(why[1]!, 40) || undefined; return finish(/^timeout$/i.test(m.reason ?? '') ? 'timeout' : 'screen'); }
     detachInput?.(); detachInput = null;
     fail('lost');
   });
@@ -181,7 +194,7 @@ function restart(text: string) {
   detachInput?.(); detachInput = null;
   session?.disconnect(); session = null;
   window.clearInterval(timer);
-  Object.assign(m, initial());
+  m = initial();
   link = null; loginAt = 0; approvalAt = 0; userEnded = false; pendingEnding = null; connectedAt = 0; lastActivity = Date.now();
   setBack(null); setHostVersion('');
   if (document.fullscreenElement) void document.exitFullscreen();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The link: everything a session needs arrives in the URL fragment, which no server or log ever sees.
 // The contract is docs/hosted-page-contract.md; this file is its reference reader.
+import type { SignedLink } from './signed.js';
 
 export interface Link {
   ticket: string;
@@ -22,12 +23,13 @@ export interface Link {
   /** Where "Back to the screen's page" goes: an https URL whose origin is on the page's returnOrigins list (otherwise the tab just closes). */
   back?: string;
 }
-export type ParsedLink = { ok: true; link: Link } | { ok: false; why: 'empty' | 'malformed'; field?: string };
+/** `signed`: the link carries a signed details block (ticket, details, sig); nothing else in it is read. */
+export type ParsedLink = { ok: true; link: Link } | { ok: true; signed: SignedLink } | { ok: false; why: 'empty' | 'malformed'; field?: string };
 
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const HOST = /^[A-Za-z0-9_-]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const KNOWN = ['v', 'ticket', 'host', 'mode', 'relay', 'hostKey', 'session', 'name', 'org', 'ends', 'limit', 'idle', 'approval', 'back'] as const;
+export const KNOWN = ['v', 'details', 'sig', 'kid', 'ticket', 'host', 'mode', 'relay', 'hostKey', 'session', 'name', 'org', 'ends', 'limit', 'idle', 'approval', 'back'] as const;
 
 /** Display text from a link: control, format and bidirectional characters removed, spaces folded, at most n characters. */
 export const cleanText = (s: string, n: number) => Array.from(s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, n).join('');
@@ -44,6 +46,13 @@ export function parseFragment(fragment: string): ParsedLink {
   if (p.has('v') && p.get('v') !== '1') return bad('v');
   const ticket = p.get('ticket') ?? '';
   if (!B64URL.test(ticket) || (ticket.length !== 195 && ticket.length !== 196)) return bad('ticket');
+  if (p.has('details') || p.has('sig')) {
+    const details = p.get('details') ?? '', sig = p.get('sig') ?? '', kid = p.get('kid');
+    if (!B64URL.test(details) || details.length < 10 || details.length > 6000) return bad('details');
+    if (!B64URL.test(sig) || sig.length !== 86) return bad('sig');
+    if (kid !== null && !/^[A-Za-z0-9_.-]{1,40}$/.test(kid)) return bad('kid');
+    return { ok: true, signed: { ticket, details, sig, ...(kid ? { kid } : {}) } };
+  }
   const host = p.get('host') ?? '';
   if (!HOST.test(host)) return bad('host');
   const mode = p.get('mode');

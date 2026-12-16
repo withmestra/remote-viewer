@@ -19,3 +19,12 @@ export function denyNames(file) {
   if (!file) return [];
   return readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((re) => ['internal name (private list)', re]);
 }
+
+/** A release build must name its private list, and the list must hold at least one pattern: an empty or missing list would pass everything. */
+export function requireDenyNames(file) {
+  if (!file) throw new Error('a release build needs the private-name list (--deny-names <file> or PRIVATE_DENY_NAMES): without it internal machine and user names are not checked');
+  let list;
+  try { list = denyNames(file); } catch (e) { throw new Error(`the private-name list ${file} cannot be read (${e.message})`); }
+  if (list.length === 0) throw new Error(`the private-name list ${file} has no patterns`);
+  return list;
+}

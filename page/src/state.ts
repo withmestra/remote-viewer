@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the page shows, as a pure function of what is known. No DOM here: tests read it, view.ts draws it.
-export type Ending = 'you' | 'screen' | 'idle' | 'limit';
-export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'refused' | 'nopicture' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
+export type Ending = 'you' | 'screen' | 'timeout' | 'idle' | 'limit';
+export type Failure = 'declined' | 'noanswer' | 'unreachable' | 'identity' | 'used' | 'untrusted' | 'unsigned' | 'refused' | 'nopicture' | 'expired' | 'nolink' | 'badlink' | 'relay' | 'browser' | 'lost' | 'config' | 'generic';
 export type StepName = 'link' | 'found' | 'secure' | 'picture';
 
 export interface Model {
@@ -12,7 +12,11 @@ export interface Model {
   approval?: number;
   /** The wait the screen was given, for the bar that runs down. */
   approvalTotal?: number;
-  /** From the link: shown as unverified text. */
+  /** The link's details were signed by the service and verified by this page: names are shown as verified. */
+  verified?: boolean;
+  /** An unsigned link opened because the page's config allows test links: a notice says so. */
+  testLink?: boolean;
+  /** From the link: verified only when `verified` is set. */
   name?: string; org?: string;
   /** What the screen itself reports about itself (host name), once connected; capped and cleaned. */
   screenName?: string;
@@ -74,6 +78,8 @@ const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string
   noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
   unreachable: () => ({ title: "The screen didn't answer", text: 'It was online a moment ago, so it may have just dropped off the network. Check its Health, then try again.', code: 'R-104' }),
   identity: () => ({ title: 'Stopped: this might not be your screen', text: "The screen that answered couldn't prove it is yours, so nothing was connected and nothing was sent. Please tell support.", support: true, code: 'R-201' }),
+  untrusted: () => ({ title: "Stopped: this link can't be trusted", text: "The link's details aren't signed by the service, or they don't match this page or this ticket, so nothing was connected and nothing was sent. Start a new session from the screen's page.", code: 'R-204' }),
+  unsigned: () => ({ title: "This link isn't signed", text: "This page only opens signed links, and nothing was connected. Start a new session from the screen's page.", code: 'R-205' }),
   refused: () => ({ title: 'The screen refused the session', text: "The usual reason is a link that was already used: each link opens one session, once. It can also be refused when the screen is on hold or expects another person. Start a new session from the screen's page.", code: 'R-203' }),
   nopicture: () => ({ title: 'No picture arrived', text: 'The screen accepted the session but sent no picture, so it was ended. Try again from the screen’s page.', code: 'R-311' }),
   used: () => ({ title: 'This link has been used', text: "Each link opens one session, once, so reloading this page can't bring the session back. Start a new session from the screen's page." }),
@@ -89,7 +95,8 @@ const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string
 
 const END: Record<Ending, (m: Model, w: Words) => { title: string; text: string }> = {
   you: () => ({ title: 'Session ended', text: 'Nobody is connected to the screen now.' }),
-  screen: (m, w) => ({ title: `Ended at the screen or by ${w.operator}`, text: `Someone at the screen pressed End now, or ${w.operator} ended it${m.reason ? `. The screen said: “${m.reason}”` : ''}. If you still need it, speak to the site first.` }),
+  screen: (m, w) => ({ title: `Ended at the screen or by ${w.operator}`, text: `The screen closed the session; someone there may have pressed End, or ${w.operator} may have ended it${m.reason ? `. The screen said: “${m.reason}”` : ''}. If you still need it, speak to the site first.` }),
+  timeout: () => ({ title: 'The screen lost contact with you', text: 'The screen stopped hearing from this page for too long and closed the session. That is usually a network drop on either side, not a decision at the screen. Start a new session from the screen’s page.' }),
   idle: (m) => ({ title: `Ended after ${spanText(m.idleSeconds)} without activity`, text: "Nothing was lost. Start again from the screen's page." }),
   limit: (m) => ({ title: `Ended at the ${spanText(m.limitSeconds).replace(/s$/, '')} limit`, text: "You can start another session from the screen's page." }),
 };
@@ -105,7 +112,7 @@ function describeState(m: Model, w: Words): View {
   const base: View = { state: '', bar: 'session', mode: 'none', modePressed: 'view', keys: false, clipboard: false, quality: 'good', timer: '', picture: 'none', controlFrame: false, card: null, toast: null, fullscreenPill: false, capturing: false };
   if (m.phase === 'failed') {
     const e = ERR[m.failure ?? 'generic'](m, w);
-    return { ...base, state: `err-${m.failure ?? 'generic'}`, bar: m.name ? 'name' : 'none', card: { kind: 'error', id: 'error', title: e.title, text: e.text, code: e.code ? `Code ${e.code}${m.at ? ` · ${m.at}` : ''}` : undefined, actions: e.support ? ['support', 'back'] : ['back'], role: 'alert' } };
+    return { ...base, state: `err-${m.failure ?? 'generic'}`, bar: m.name && m.failure !== 'untrusted' && m.failure !== 'unsigned' ? 'name' : 'none', card: { kind: 'error', id: 'error', title: e.title, text: e.text, code: e.code ? `Code ${e.code}${m.at ? ` · ${m.at}` : ''}` : undefined, actions: e.support ? ['support', 'back'] : ['back'], role: 'alert' } };
   }
   if (m.phase === 'ended') {
     const e = END[m.ending ?? 'you'](m, w);

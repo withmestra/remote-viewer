@@ -45,7 +45,8 @@ export function draw(v: View, m: Model, cfg: Config | null, a: Actions): void {
   $('tools').hidden = v.bar !== 'session';
   const nameEl = $('name'), orgEl = $('org');
   // The link is not signed, so its name is shown as the link's word, beside what the screen says about itself.
-  nameEl.textContent = m.name ?? ''; nameEl.title = m.name ? 'This name comes from the link and is not checked' : '';
+  nameEl.textContent = m.name ?? ''; nameEl.title = m.name ? (m.verified ? 'This name was signed by the service' : 'This name comes from the link and is not checked') : '';
+  $('unverified').hidden = !m.testLink;
   orgEl.textContent = [m.org, m.screenName ? `Screen reports: ${m.screenName}` : ''].filter(Boolean).join(' · ');
   $('h1').textContent = m.name ? `Remote session: ${m.name}` : 'Remote session';
   if (cfg?.logo && !$('logo').getAttribute('src')) { $('logo').setAttribute('src', cfg.logo); if (cfg.logoDark) $('logo-dark').setAttribute('srcset', cfg.logoDark); $('logo-wrap').hidden = false; }
@@ -143,7 +144,7 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
     cfg = cfg ?? DEFAULT_CONFIG;
     const dd = (...kids: (Node | string)[]) => h('dd', {}, ...kids);
     const link = (href: string, t: string) => h('a', { href, rel: 'noopener noreferrer', target: '_blank' }, t);
-    card.append(h('p', { class: 'small' }, `${cfg.product} includes modified open-source software, under the GNU Affero General Public License v3. You can get the exact source of what is running.`),
+    card.append(h('p', { class: 'small' }, `${cfg.product} includes modified open-source software, under the GNU Affero General Public License v3. The source for this page is below. The source for the screen is shown as exact only when the screen reports the build it runs and that build is published.`),
       h('dl', { class: 'lic' }, h('dt', {}, 'This page'), dd(`${cfg.product} viewer ${__VIEWER_VERSION__} · `, link(cfg.links.viewerSource, 'source'), ' · ', link(cfg.links.viewerLicences, 'licences')),
         h('dt', {}, 'On the screen'), hostLine(cfg, dd, link)),
       h('p', { class: 'sum' }, `${cfg.product} is not affiliated with or endorsed by the authors of the software it includes. Their names and notices are in the licences.`));
@@ -165,14 +166,16 @@ function drawCard(c: Card | null, m: Model, cfg: Config | null, a: Actions) {
   }
   if (opening && c.role === 'dialog') (card.querySelector('button') as HTMLElement | null)?.focus();
 }
-/** The host line: its source for the version the screen reports, or a plain statement that this page does not hold it. */
+/** The host line. "Exact" is said only when the screen reports the commit it was built from and that commit is published here. */
 function hostLine(cfg: Config, dd: (...k: (Node | string)[]) => HTMLElement, link: (href: string, t: string) => HTMLElement): HTMLElement {
   const name = `${cfg.product} host${hostVersion ? ' ' + hostVersion : ''}`;
   const builds = cfg.links.hostBuilds;
   if (!builds) return dd(`${name} · `, link(cfg.links.hostSource, 'source'), ' · ', link(cfg.links.hostLicences, 'licences'));
-  const b = hostVersion ? hostBuildFor(cfg, hostVersion) : null;
-  if (b) return dd(`${name} · commit ${b.commit.slice(0, 12)} · `, ...(b.source ? [link(b.source, 'source'), ' · '] : []), link(b.licences, 'licences'));
-  return dd(`${name} · the source for this version is not published on this page${cfg.links.support ? '. Ask for it at ' : '.'}`, ...(cfg.links.support ? [link(cfg.links.support, 'support')] : []));
+  const list = cfg.links.hostVersions ?? cfg.links.hostSource;
+  const r = hostVersion ? hostBuildFor(cfg, hostVersion) : { build: null, exact: false };
+  if (r.build) return dd(`${name} · exact source, commit ${r.build.commit.slice(0, 12)} · `, ...(r.build.source ? [link(r.build.source, 'source'), ' · '] : []), link(r.build.licences, 'licences'));
+  if (r.commit) return dd(`${name} · this screen's build (commit ${r.commit.slice(0, 12)}) is not among the published ones. `, link(list, 'Published versions'));
+  return dd(`${name} · the exact source for this screen can't be confirmed, because it does not report which build it runs. `, link(list, 'Published versions'));
 }
 export let hostVersion = '';
 export const setHostVersion = (v: string) => { hostVersion = v; };

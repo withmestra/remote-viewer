@@ -8,12 +8,14 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from 
 import { extname, join } from 'node:path';
 import { FakeHost } from '../test/fakeHost.js';
 import { makeTicket } from '../test/ticketHelper.js';
+import { SIGN_PUBLIC, signDetails } from '../test/page/vectors.js';
+import { ticketHash } from '../page/src/signed.js';
 // @ts-expect-error plain .mjs
 import { headersFor } from '../page/headers.mjs';
 
 const MODE = process.argv[2] ?? 'shots';
 const OUT = process.env.E2E_OUT ?? '.scratch/shots';
-const AXE = process.env.AXE_JS ?? `${process.env.HOME}/dev/mestra-site/node_modules/axe-core/axe.min.js`;
+const AXE = process.env.AXE_JS ?? 'node_modules/axe-core/axe.min.js';
 const THEME_DIR = process.env.PAGE_DIST ?? 'dist-page';
 mkdirSync(OUT, { recursive: true }); mkdirSync('.scratch', { recursive: true });
 
@@ -41,7 +43,7 @@ const aus = (size: string) => (STREAMS[size] ??= stream(size));
 // ---- one rig: a fake host, and the page served beside it with the real headers and a config naming only that host
 const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 interface Rig { host: FakeHost; base: string; cfg: any; close(): Promise<void>; pump: { stop: boolean }; requests: string[]; }
-async function rig(o: { dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean; size?: string; maxFrames?: number } = {}): Promise<Rig> {
+async function rig(o: { unsigned?: boolean; dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean; size?: string; maxFrames?: number } = {}): Promise<Rig> {
   const AUS = aus(o.size ?? SIZE);
   const host = await new FakeHost().ready(); host.greedyH265 = false; host.frame = { data: AUS[0]!.data, key: true, pts: 0 };
   const dist = o.dist ?? THEME_DIR;
@@ -49,7 +51,9 @@ async function rig(o: { dist?: string; configFails?: boolean; relays?: string[];
   cfg.product = process.env.E2E_PRODUCT ?? 'Remote'; cfg.operator = cfg.operator ?? 'the service';
   cfg.relays = [{ idUrl: host.idUrl, relayUrl: host.relayUrl, serverKey: host.serverKey }];
   cfg.returnOrigins = ['https://app.example.org'];
+  if (o.unsigned) cfg.allowUnsigned = true; else cfg.linkKeys = [{ id: 'e2e', key: SIGN_PUBLIC }];
   cfg.links.support = 'https://example.org/support';
+  cfg.links.hostBuilds = [{ version: '1.5.5', commit: 'abcdef0123456789abcdef0123456789abcdef01', source: 'source/host/1.5.5-abcdef0.tar.gz', licences: 'source/host/1.5.5-abcdef0-LICENCES.txt' }]; cfg.links.hostVersions = 'source/host/versions.txt';
   const requests: string[] = [];
   const headers = headersFor(cfg);
   const web: Server = createServer((q, r) => {
@@ -79,15 +83,21 @@ function ticket(r: Rig, o: { perms?: number; flags?: number; expires?: number; r
   if (o.register !== false) r.host.tickets.add(t); return t;
 }
 const b64u = (b: Uint8Array) => Buffer.from(b).toString('base64url');
-function frag(r: Rig, o: Record<string, string | number | undefined> & { ticketOpts?: Parameters<typeof ticket>[1] } = {}) {
-  const { ticketOpts, ...rest } = o;
+function frag(r: Rig, o: Record<string, string | number | undefined> & { ticketOpts?: Parameters<typeof ticket>[1]; unsigned?: boolean; origin?: string } = {}) {
+  const { ticketOpts, unsigned, origin, ...rest } = o;
   const p = new URLSearchParams({ ticket: ticket(r, ticketOpts), host: r.host.hostId, mode: 'view', relay: r.host.relayUrl, hostKey: b64u(r.host.hostSign.publicKey), name: 'Kingsway L1 lobby landscape', org: 'Harbour & Vine Outdoor', session: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d' });
   for (const [k, v] of Object.entries(rest)) if (v === undefined) p.delete(k); else p.set(k, String(v));
-  return p.toString();
+  if (unsigned) return p.toString();
+  // A signed link, as the server makes it: only ticket, details and sig; the details carry the facts and are bound to this origin and this ticket.
+  const d: Record<string, unknown> = { v: 1, host: p.get('host'), hostKey: p.get('hostKey'), relay: p.get('relay'), mode: p.get('mode'), origin: origin ?? new URL(r.base).origin, ticketHash: ticketHash(p.get('ticket')!) };
+  for (const k of ['name', 'org', 'session', 'back']) if (p.get(k)) d[k] = p.get(k);
+  for (const k of ['ends', 'limit', 'idle', 'approval']) if (p.get(k)) d[k] = Number(p.get(k));
+  const bytes = Buffer.from(JSON.stringify(d));
+  return `ticket=${p.get('ticket')}&details=${bytes.toString('base64url')}&sig=${signDetails(bytes)}`;
 }
 
 // ---- scenarios
-interface Scenario { name: string; wait: string; end?: string; hash?: (r: Rig) => string | null; setup?: (r: Rig) => void; init?: (p: Page) => Promise<void>; act?: (p: Page, r: Rig) => Promise<void>; configFails?: boolean; harness?: object; pump?: boolean; settle?: number }
+interface Scenario { name: string; wait: string; end?: string; hash?: (r: Rig) => string | null; setup?: (r: Rig) => void; init?: (p: Page) => Promise<void>; act?: (p: Page, r: Rig) => Promise<void>; configFails?: boolean; unsigned?: boolean; harness?: object; pump?: boolean; settle?: number }
 const now = () => Math.floor(Date.now() / 1000);
 const live = (extra: Record<string, string | number | undefined> = {}) => (r: Rig) => frag(r, { mode: 'control', ends: now() + 3300, limit: 3600, idle: 600, ...extra });
 const waitFrame = (p: Page) => p.waitForFunction(() => performance.getEntriesByName('first-frame').length > 0, null, { timeout: 20000 });
@@ -121,6 +131,9 @@ const S: Scenario[] = [
   { name: 'err-nopicture', wait: 'err-nopicture', pump: false, setup: (r) => { r.host.refreshAnswers = 0; }, hash: (r) => frag(r, { mode: 'view' }), settle: 600 },
   { name: 'err-used-reload', wait: 'view', end: 'err-used', hash: (r) => frag(r, { mode: 'view' }), act: async (p) => { await waitFrame(p); await p.reload(); await p.waitForFunction(() => document.getElementById('root')!.dataset.state === 'err-used'); } },
   { name: 'err-expired', wait: 'err-expired', hash: (r) => frag(r, { mode: 'view', ticketOpts: { expires: now() - 600 } }) },
+  { name: 'test-link', wait: 'view', unsigned: true, hash: (r) => frag(r, { mode: 'view', unsigned: true }), act: waitFrame },
+  { name: 'err-unsigned', wait: 'err-unsigned', hash: (r) => frag(r, { mode: 'view', unsigned: true }) },
+  { name: 'err-untrusted', wait: 'err-untrusted', hash: (r) => frag(r, { mode: 'view', origin: 'https://evil.example' }), act: async (_p, r) => { if (r.host.rendezvous.length) throw new Error('a socket was used for an untrusted link'); } },
   { name: 'err-nolink', wait: 'err-nolink', hash: () => null },
   { name: 'err-badlink', wait: 'err-badlink', hash: () => 'ticket=abc&host=1&mode=view' },
   { name: 'err-relay', wait: 'err-relay', hash: (r) => frag(r, { mode: 'view', relay: 'wss://evil.example/ws/relay' }) },
@@ -136,7 +149,7 @@ let axeRuns = 0, axePasses = 0;
 const state = (p: Page) => p.evaluate(() => document.getElementById('root')!.dataset.state);
 
 async function runShot(browser: import('playwright-core').Browser, sc: Scenario, w: number, theme: 'light' | 'dark', findings: string[]) {
-  const r = await rig({ configFails: sc.configFails, dist: sc.harness ? '.scratch/harness-dist' : undefined, pump: sc.pump });
+  const r = await rig({ unsigned: sc.unsigned, configFails: sc.configFails, dist: sc.harness ? '.scratch/harness-dist' : undefined, pump: sc.pump });
   try {
     sc.setup?.(r);
     const ctx = await browser.newContext({ viewport: { width: w, height: w > 600 ? 800 : 780 }, colorScheme: theme, reducedMotion: 'reduce', permissions: [] });
@@ -354,6 +367,70 @@ if (MODE === 'shots') {
     await p.keyboard.press('Escape'); await ctx.close(); await r.close();
   }
   } catch (e) { ok(false, `I7: threw: ${(e as Error).message.split('\n')[0]}`); }
+
+
+  // N1: a new link in the same tab starts from a clean state: nothing of the old session shows or runs.
+  try {
+    const r = await rig(); r.host.hostname = 'Old screen'; const { ctx, p } = await open(r, frag(r, { mode: 'view', name: 'Old name', ends: now() + 3, limit: 600 }));
+    await waitFrame(p); await waitState(p, 'ended-limit', 12000);
+    r.host.hostname = 'New screen'; r.host.loginDelayMs = 2500;
+    await p.evaluate((h) => { location.hash = h; }, frag(r, { mode: 'view', name: 'New name', ends: undefined, limit: undefined }));
+    await waitState(p, 'connecting'); await p.waitForTimeout(300);
+    const org = await p.locator('#org').textContent(); const nm = await p.locator('#name').textContent();
+    ok(!/Old/.test(`${org} ${nm}`) && nm === 'New name', `N1 while the new link connects, nothing of the old session shows ("${nm}" / "${org}")`);
+    await waitState(p, 'view', 8000); await p.waitForTimeout(1800);
+    ok(await stateOf(p) === 'view', `N1 a new link without ends is not ended by the old session's limit (page is in ${await stateOf(p)})`);
+    ok(/Screen reports: New screen/.test(await p.locator('#org').textContent() ?? ''), 'N1 the screen name shown is the new screen\'s');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `N1 threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // C2 remainder: the keyboard returns to the picture after Actual size, Send my clipboard and End then Keep going.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'control' })); await waitFrame(p); await p.click('[data-act=got-it]');
+    const onPicture = () => p.evaluate(() => document.activeElement?.id === 'screen');
+    await p.click('[data-act=more]'); await p.click('[data-act=size]'); ok(await onPicture(), 'C2 after Actual size the picture has the keyboard'); ok(await typeAndCount(p, r) >= 2, 'C2 after Actual size typing reaches the screen');
+    await p.click('[data-act=more]'); await p.click('[data-act=clipboard]'); ok(await onPicture(), 'C2 after Send my clipboard the picture has the keyboard');
+    await p.click('#end'); await p.click('[data-act=keep]'); ok(await onPicture(), 'C2 after End then Keep going the picture has the keyboard'); ok(await typeAndCount(p, r) >= 2, 'C2 after Keep going typing reaches the screen');
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `C2 remainder threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // N2: View pressed while a paste waits for the clipboard prompt leaves no key held on the screen, which obeys "ignore input".
+  try {
+    const r = await rig(); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); ctx.setDefaultTimeout(6000);
+    await ctx.addInitScript(() => { Object.defineProperty(navigator.clipboard, 'readText', { value: () => new Promise(() => {}), configurable: true }); });
+    const p = await ctx.newPage(); await p.goto(`${r.base}#${frag(r, { mode: 'control' })}`); await waitFrame(p); await p.click('[data-act=got-it]');
+    await p.locator('#screen').click(); r.host.received.length = 0;
+    await p.keyboard.down('Control'); await p.keyboard.down('v'); await p.waitForTimeout(150);
+    await p.evaluate(() => (document.querySelector('[data-m=view]') as HTMLElement).click()); await p.waitForTimeout(300);
+    const downs = r.host.received.filter((m: any) => m.key_event?.down === true).length, ups = r.host.received.filter((m: any) => m.key_event && m.key_event.down === false).length;
+    ok(downs > 0 && downs === ups && r.host.ignoreInput, `N2 every key pressed is released before the screen ignores input (${downs} down, ${ups} up, ignored ${r.host.ignored.length})`);
+    await ctx.close(); await r.close();
+  } catch (e) { ok(false, `N2 threw: ${(e as Error).message.split('\n')[0]}`); }
+
+  // I8: "exact" only when the screen reports the commit it runs and that commit is published.
+  for (const [reported, want] of [['1.5.5+abcdef0123456', /exact source, commit abcdef012345/], ['1.5.5', /can't be confirmed/], ['1.5.5+1111111', /not among the published ones/]] as const) {
+    try {
+      const r = await rig(); r.host.hostVersion = reported; const { ctx, p } = await open(r, frag(r, { mode: 'view' })); await waitFrame(p); await p.click('#open-lic'); await waitState(p, 'licences', 5000);
+      const t = (await p.locator('#card').textContent()) ?? ''; const links = await p.locator('#card a').allTextContents();
+      ok(want.test(t) && (want.source.includes('exact') ? links.includes('source') : links.includes('Published versions')), `I8 a screen reporting "${reported}": ${want.source.replace(/\\/g, '')}`);
+      ok(!/exact source of what is running/.test(t), 'I8 the card does not claim the exact source of what is running');
+      await ctx.close(); await r.close();
+    } catch (e) { ok(false, `I8 ${reported} threw: ${(e as Error).message.split('\n')[0]}`); }
+  }
+
+  // Item 8: signed links are verified before any socket; unsigned links are refused unless the config allows test links, and then say so.
+  try {
+    const r = await rig(); const { ctx, p } = await open(r, frag(r, { mode: 'view', origin: 'https://evil.example' })); await waitState(p, 'err-untrusted');
+    ok(r.host.rendezvous.length === 0 && r.host.sockets.size === 0, 'Item 8 a link signed for another origin: refused, no socket opened');
+    await ctx.close(); await r.close();
+    const r2 = await rig(); const o2 = await open(r2, frag(r2, { mode: 'view', unsigned: true })); await waitState(o2.p, 'err-unsigned');
+    ok(r2.host.rendezvous.length === 0, 'Item 8 an unsigned link on a production config: refused, no socket opened'); await o2.ctx.close(); await r2.close();
+    const r3 = await rig({ unsigned: true }); const o3 = await open(r3, frag(r3, { mode: 'view', unsigned: true })); await waitState(o3.p, 'view');
+    ok(await o3.p.locator('#unverified').isVisible(), 'Item 8 an unsigned test link opens and shows "Unverified test link"');
+    await o3.ctx.close(); await r3.close();
+    const r4 = await rig(); const o4 = await open(r4, frag(r4, { mode: 'view' })); await waitState(o4.p, 'view');
+    ok(!(await o4.p.locator('#unverified').isVisible()), 'Item 8 a signed link shows no unverified notice'); await o4.ctx.close(); await r4.close();
+  } catch (e) { ok(false, `Item 8 threw: ${(e as Error).message.split('\n')[0]}`); }
 
   // I6: 10 s of silence is a stall, not an end; the picture comes back when the screen answers.
   try {

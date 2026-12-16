@@ -30,4 +30,19 @@ describe('letting go of control', () => {
     expect(opt().at(-1)).toMatchObject({ disable_keyboard: hbb.OptionMessage.BoolOption.No });
     expect(s.sendClipboard('x')).toBe(true);
   });
+  it('a key held when control is handed back is released BEFORE the screen is told to ignore input, so it is not left down there', async () => {
+    const t = makeTicket({ nonce: 6, flags: 0 } as never); host.tickets.add(t);
+    const s = await connect({ idUrl: host.idUrl, relayUrl: host.relayUrl, hostId: host.hostId, serverKey: host.serverKey, ticket: t, mode: 'control', canvas: {} as HTMLCanvasElement, probe: async () => true, decoderDeps: new FakeDecoders().deps(), reconnect: false });
+    sessions.push(s);
+    s.sendKey({ key: 'Control', code: 'ControlLeft', down: true, modifiers: [] });
+    s.sendMouse({ type: 'down', button: 'left', x: 1, y: 1 });
+    await tick();
+    s.setLetGo(true); await tick();
+    const keys = (list: hbb.Message[]) => list.filter((m) => m.key_event).map((m) => m.key_event!.down);
+    expect(keys(host.received)).toEqual([true, false]);
+    expect(host.ignored).toHaveLength(0); // the host was still listening when the release arrived
+    expect(host.ignoreInput).toBe(true);
+    s.sendKey({ key: 'a', code: 'KeyA', down: true, modifiers: [] }); await tick();
+    expect(host.ignored.length + host.received.filter((m) => m.key_event).length).toBeGreaterThanOrEqual(2);
+  });
 });
