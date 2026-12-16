@@ -22,3 +22,10 @@ export function traffic(got: Got[], began: number, secs: number) {
     settled: over > 0 ? { seconds: over, kbps: kbps(late, over), fps: late.length / over, keyFrames: late.filter((f) => f.key).length, changedOrOwed: { fps: other.length / over, kbps: kbps(other, over) }, sentAgain: { fps: again.length / over, kbps: kbps(again, over) } } : null,
   };
 }
+
+/** A session's pictures in Mbit/s from `began` to `ended` (this computer's clock): on average, and in its busiest whole second. The relay allows 15. */
+export function mbits(got: { t: number; bytes: number }[], began: number, ended: number) {
+  const each = new Map<number, number>(); for (const f of got) { const s = Math.floor((f.t - began) / 1000); each.set(s, (each.get(s) ?? 0) + f.bytes); }
+  const of = (bytes: number) => Math.round(bytes * 8 / 1e4) / 100, secs = (ended - began) / 1000;
+  return { average: secs > 0 ? of(got.reduce((n, f) => n + f.bytes, 0) / secs) : null, busiestSecond: of(Math.max(0, ...each.values())) };
+}

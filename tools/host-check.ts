@@ -14,7 +14,7 @@ import { hbb } from '../src/proto.js';
 import { handshake, type HandshakeResult } from '../src/handshake.js';
 import { decodeMessage, encodeMessage } from '../src/framing.js';
 import { mouseMessage } from '../src/input.js';
-import { SETTLED, traffic, type Got } from './still.js';
+import { mbits, SETTLED, traffic, type Got } from './still.js';
 import type { CodecSupport } from '../src/codecs.js';
 // @ts-expect-error plain .mjs helpers
 import { summary } from '../perf/stats.mjs';
@@ -194,7 +194,7 @@ const commands: Record<string, () => Promise<unknown>> = {
     console.log(JSON.stringify({ session, login: r.login }));
     const until = Date.now() + Number(arg ?? '60') * 1000;
     while (!r.closed && Date.now() < until) await sleep(10);
-    const res = { session, codec: seen(r), frames: r.frames, closed: r.closed }; r.stream.close(); return res;
+    const res = { session, codec: seen(r), frames: r.frames, closed: r.closed, screen: size(r), mbits: mbits(r.got, r.login, r.closed?.t ?? Date.now()) }; r.stream.close(); return res;
   },
   /** One login attempt with a good ticket. */
   try: () => attempt('good ticket', mint()),
@@ -236,7 +236,7 @@ const commands: Record<string, () => Promise<unknown>> = {
       if (hit) { lat.push(hit.t - t); offsets.push([hit.x - x, hit.y - y]); } else missed++;
       await sleep(450 + i * 13);
     }
-    c.stream.close(); o.stream.close(); return { codec: seen(c, o), link: slow ? process.env.RH_SLOW : 'as it is', missed, offsets, latencyMs: summary(lat), samples: lat };
+    const rate = mbits(c.got, c.login, Date.now()); c.stream.close(); o.stream.close(); return { codec: seen(c, o), screen: { w, h }, mbits: rate, link: slow ? process.env.RH_SLOW : 'as it is', missed, offsets, latencyMs: summary(lat), samples: lat };
   },
   /**
    * Step 14a, a still screen, in one codec (H.264 unless RH_CODECS says). The built viewer draws the picture: 4 s after the start, 4 s after the notice

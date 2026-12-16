@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { traffic, type Got } from '../tools/still.js';
+import { traffic, type Got, mbits } from '../tools/still.js';
 
 /** A change every second, 33 ms apart when there are two, then the picture again every 100 ms, `again` times. */
 const session = (secs: number, again: number): Got[] => Array.from({ length: secs }, (_, s) => [
@@ -28,5 +28,11 @@ describe('what a still screen costs', () => {
   });
   it('has nothing to say about a session that is too short', () => {
     expect(traffic(session(10, 3), 100_000, 10).settled).toBeNull();
+  });
+});
+describe('mbits', () => {
+  it('gives the average and the busiest second of a session', () => {
+    expect(mbits([{ t: 1000, bytes: 250_000 }, { t: 1999, bytes: 250_000 }, { t: 5000, bytes: 125_000 }], 1000, 11_000)).toEqual({ average: 0.5, busiestSecond: 4 });
+    expect(mbits([], 0, 1000)).toEqual({ average: 0, busiestSecond: 0 });
   });
 });
