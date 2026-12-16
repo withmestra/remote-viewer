@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { connect, type ConnectOptions, type Session, type ViewerState, type ViewerStats } from '../src/index.js';
+import { hbb } from '../src/proto.js';
 import { FakeHost, type HostMode } from './fakeHost.js';
 import { FakeDecoders } from './helpers.js';
 import type { ProbeFn } from '../src/codecs.js';
@@ -42,6 +43,12 @@ describe('connect against the fake host', () => {
     const withFrame = o.stats.find((x) => x.frame)!;
     expect(withFrame.frame!.decodeMs).toBeGreaterThanOrEqual(0);
     expect(s.stats().timeOrigin).toBeGreaterThan(1e12);
+  });
+  it('asks for 30 fps, H.264 first when it can be decoded, and falls back to VP9/AV1 when it cannot', async () => {
+    await go(opts());
+    expect(host.logins[0]!.option).toMatchObject({ custom_fps: 30, supported_decoding: { ability_h264: 1, prefer: hbb.SupportedDecoding.PreferCodec.H264 } });
+    await go(opts({ probe: async (c) => !c.codec.startsWith('avc') }));
+    expect(host.logins[1]!.option!.supported_decoding).toMatchObject({ ability_h264: 0, ability_vp9: 1, ability_av1: 1, prefer: hbb.SupportedDecoding.PreferCodec.VP9 });
   });
   it('sends the force-relay PunchHoleRequest with the licence key', async () => {
     await go(opts());

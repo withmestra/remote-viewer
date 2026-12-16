@@ -1,0 +1,394 @@
+{
+ "date": "2026-12-16T06:08:28.013Z",
+ "base": {
+  "idUrl": "ws://127.0.0.1:8099/ws/id",
+  "relayUrl": "ws://127.0.0.1:8099/ws/relay",
+  "host": "295744674"
+ },
+ "N": 20,
+ "profiles": {
+  "baseline": {
+   "impairment": {},
+   "firstControl": {
+    "failed": 0,
+    "clickToFirstFrame": {
+     "n": 20,
+     "p50": 187.2999267578125,
+     "p95": 250.85500488281252,
+     "max": 267.10009765625
+    },
+    "stages": {
+     "importMs": {
+      "n": 20,
+      "p50": 11.60009765625,
+      "p95": 15.40994873046876,
+      "max": 28.89990234375
+     },
+     "t_connect_start": {
+      "n": 20,
+      "p50": 12.4000244140625,
+      "p95": 16.75013427734376,
+      "max": 32.89990234375
+     },
+     "t_ws_open": {
+      "n": 20,
+      "p50": 14.75,
+      "p95": 21.600134277343766,
+      "max": 44.39990234375
+     },
+     "t_signed_key": {
+      "n": 20,
+      "p50": 46.75,
+      "p95": 80.73009033203125,
+      "max": 83.199951171875
+     },
+     "t_relay_paired": {
+      "n": 20,
+      "p50": 61.9000244140625,
+      "p95": 105.78991699218751,
+      "max": 122.7001953125
+     },
+     "t_login": {
+      "n": 20,
+      "p50": 98.64990234375,
+      "p95": 150.584912109375,
+      "max": 173.10009765625
+     },
+     "t_first_frame": {
+      "n": 20,
+      "p50": 187.2999267578125,
+      "p95": 250.75991210937502,
+      "max": 267.10009765625
+     }
+    },
+    "deltas": {
+     "t_ws_open": {
+      "n": 20,
+      "p50": 1.900146484375,
+      "p95": 4.850000000000005,
+      "max": 11.5
+     },
+     "t_signed_key": {
+      "n": 20,
+      "p50": 32.050048828125,
+      "p95": 50.69995117187501,
+      "max": 60.199951171875
+     },
+     "t_relay_paired": {
+      "n": 20,
+      "p50": 11.6998291015625,
+      "p95": 25.73491210937503,
+      "max": 70.10009765625
+     },
+     "t_login": {
+      "n": 20,
+      "p50": 35.14990234375,
+      "p95": 50.509912109375,
+      "max": 52.60009765625
+     },
+     "t_first_frame": {
+      "n": 20,
+      "p50": 88.050048828125,
+      "p95": 105.34005126953124,
+      "max": 106.10009765625
+     }
+    },
+    "codec": {
+     "codec": "vp8",
+     "codecString": "vp8",
+     "width": 1024,
+     "height": 768,
+     "timeOrigin": 1797401308465
+    },
+    "raw": [
+     {
+      "c2f": 250,
+      "firstDecodeMs": 7.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 28.89990234375,
+      "t_connect_start": 32.89990234375,
+      "t_ws_open": 44.39990234375,
+      "t_signed_key": 83.199951171875,
+      "t_relay_paired": 104.89990234375,
+      "t_login": 149.39990234375,
+      "t_first_frame": 249.89990234375
+     },
+     {
+      "c2f": 191.599853515625,
+      "firstDecodeMs": 2.599999997764826,
+      "firstFrameBytes": 16964,
+      "import": 14.699951171875,
+      "t_connect_start": 15.300048828125,
+      "t_ws_open": 17.39990234375,
+      "t_signed_key": 46.699951171875,
+      "t_relay_paired": 70.099853515625,
+      "t_login": 119.800048828125,
+      "t_first_frame": 191.599853515625
+     },
+     {
+      "c2f": 184.10009765625,
+      "firstDecodeMs": 2.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 12.10009765625,
+      "t_connect_start": 12.699951171875,
+      "t_ws_open": 14.800048828125,
+      "t_signed_key": 61.89990234375,
+      "t_relay_paired": 74.199951171875,
+      "t_login": 126.800048828125,
+      "t_first_frame": 184.10009765625
+     },
+     {
+      "c2f": 194.7998046875,
+      "firstDecodeMs": 2.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 12.89990234375,
+      "t_connect_start": 13.699951171875,
+      "t_ws_open": 15.599853515625,
+      "t_signed_key": 65.7998046875,
+      "t_relay_paired": 74,
+      "t_login": 120.39990234375,
+      "t_first_frame": 194.7998046875
+     },
+     {
+      "c2f": 164.10009765625,
+      "firstDecodeMs": 3,
+      "firstFrameBytes": 16964,
+      "import": 11.89990234375,
+      "t_connect_start": 12.800048828125,
+      "t_ws_open": 14.699951171875,
+      "t_signed_key": 45.60009765625,
+      "t_relay_paired": 56.300048828125,
+      "t_login": 97.800048828125,
+      "t_first_frame": 164.10009765625
+     },
+     {
+      "c2f": 187.099853515625,
+      "firstDecodeMs": 3,
+      "firstFrameBytes": 16964,
+      "import": 13.699951171875,
+      "t_connect_start": 14.2998046875,
+      "t_ws_open": 16.199951171875,
+      "t_signed_key": 54,
+      "t_relay_paired": 65.2998046875,
+      "t_login": 99.2998046875,
+      "t_first_frame": 187.099853515625
+     },
+     {
+      "c2f": 187.5,
+      "firstDecodeMs": 2.899999998509884,
+      "firstFrameBytes": 16964,
+      "import": 11.199951171875,
+      "t_connect_start": 11.89990234375,
+      "t_ws_open": 13.699951171875,
+      "t_signed_key": 51.10009765625,
+      "t_relay_paired": 58.60009765625,
+      "t_login": 89.89990234375,
+      "t_first_frame": 187.5
+     },
+     {
+      "c2f": 178.599853515625,
+      "firstDecodeMs": 2.800000000745058,
+      "firstFrameBytes": 16964,
+      "import": 11.800048828125,
+      "t_connect_start": 13,
+      "t_ws_open": 15.300048828125,
+      "t_signed_key": 42.39990234375,
+      "t_relay_paired": 52.099853515625,
+      "t_login": 84.300048828125,
+      "t_first_frame": 178.599853515625
+     },
+     {
+      "c2f": 210.800048828125,
+      "firstDecodeMs": 2.7999999970197678,
+      "firstFrameBytes": 16964,
+      "import": 10.699951171875,
+      "t_connect_start": 11.5,
+      "t_ws_open": 13.60009765625,
+      "t_signed_key": 46.800048828125,
+      "t_relay_paired": 61.39990234375,
+      "t_login": 104.699951171875,
+      "t_first_frame": 210.800048828125
+     },
+     {
+      "c2f": 267.10009765625,
+      "firstDecodeMs": 3.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 10.800048828125,
+      "t_connect_start": 11.5,
+      "t_ws_open": 13.400146484375,
+      "t_signed_key": 52.60009765625,
+      "t_relay_paired": 122.7001953125,
+      "t_login": 173.10009765625,
+      "t_first_frame": 267.10009765625
+     },
+     {
+      "c2f": 202.800048828125,
+      "firstDecodeMs": 3.399999998509884,
+      "firstFrameBytes": 16964,
+      "import": 14.5,
+      "t_connect_start": 15.900146484375,
+      "t_ws_open": 20.400146484375,
+      "t_signed_key": 80.60009765625,
+      "t_relay_paired": 88.5,
+      "t_login": 122.60009765625,
+      "t_first_frame": 202.800048828125
+     },
+     {
+      "c2f": 169.10009765625,
+      "firstDecodeMs": 2.599999997764826,
+      "firstFrameBytes": 16964,
+      "import": 11.400146484375,
+      "t_connect_start": 12.199951171875,
+      "t_ws_open": 15,
+      "t_signed_key": 49,
+      "t_relay_paired": 71.10009765625,
+      "t_login": 107,
+      "t_first_frame": 169.10009765625
+     },
+     {
+      "c2f": 189.900146484375,
+      "firstDecodeMs": 2.800000000745058,
+      "firstFrameBytes": 16964,
+      "import": 10.400146484375,
+      "t_connect_start": 11.10009765625,
+      "t_ws_open": 12.7001953125,
+      "t_signed_key": 42.10009765625,
+      "t_relay_paired": 62.400146484375,
+      "t_login": 98,
+      "t_first_frame": 189.900146484375
+     },
+     {
+      "c2f": 209.5,
+      "firstDecodeMs": 3,
+      "firstFrameBytes": 16964,
+      "import": 12.300048828125,
+      "t_connect_start": 13.5,
+      "t_ws_open": 18,
+      "t_signed_key": 56.10009765625,
+      "t_relay_paired": 64.800048828125,
+      "t_login": 114.39990234375,
+      "t_first_frame": 209.5
+     },
+     {
+      "c2f": 153,
+      "firstDecodeMs": 2.399999998509884,
+      "firstFrameBytes": 16964,
+      "import": 10,
+      "t_connect_start": 10.699951171875,
+      "t_ws_open": 12.39990234375,
+      "t_signed_key": 35.699951171875,
+      "t_relay_paired": 44.300048828125,
+      "t_login": 75.699951171875,
+      "t_first_frame": 153
+     },
+     {
+      "c2f": 164.800048828125,
+      "firstDecodeMs": 2.599999997764826,
+      "firstFrameBytes": 16964,
+      "import": 10.300048828125,
+      "t_connect_start": 11,
+      "t_ws_open": 12.5,
+      "t_signed_key": 35.400146484375,
+      "t_relay_paired": 47.900146484375,
+      "t_login": 76.5,
+      "t_first_frame": 164.800048828125
+     },
+     {
+      "c2f": 144.199951171875,
+      "firstDecodeMs": 2.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 10.099853515625,
+      "t_connect_start": 10.800048828125,
+      "t_ws_open": 12.599853515625,
+      "t_signed_key": 38.599853515625,
+      "t_relay_paired": 52,
+      "t_login": 83.5,
+      "t_first_frame": 144.199951171875
+     },
+     {
+      "c2f": 181.60009765625,
+      "firstDecodeMs": 2.600000001490116,
+      "firstFrameBytes": 16964,
+      "import": 11.800048828125,
+      "t_connect_start": 12.60009765625,
+      "t_ws_open": 14.89990234375,
+      "t_signed_key": 40,
+      "t_relay_paired": 48.300048828125,
+      "t_login": 83,
+      "t_first_frame": 181.60009765625
+     },
+     {
+      "c2f": 163.2998046875,
+      "firstDecodeMs": 3.5,
+      "firstFrameBytes": 16964,
+      "import": 9.699951171875,
+      "t_connect_start": 10.2998046875,
+      "t_ws_open": 12.099853515625,
+      "t_signed_key": 34,
+      "t_relay_paired": 45.2998046875,
+      "t_login": 77.599853515625,
+      "t_first_frame": 163.2998046875
+     },
+     {
+      "c2f": 192.10009765625,
+      "firstDecodeMs": 2.699999999254942,
+      "firstFrameBytes": 16964,
+      "import": 10.60009765625,
+      "t_connect_start": 11.400146484375,
+      "t_ws_open": 13.2001953125,
+      "t_signed_key": 40.400146484375,
+      "t_relay_paired": 52.5,
+      "t_login": 86.800048828125,
+      "t_first_frame": 192.10009765625
+     }
+    ]
+   },
+   "input": {
+    "n": 20,
+    "missed": 0,
+    "raw": {
+     "n": 20,
+     "p50": 42.9000244140625,
+     "p95": 47.30504150390625,
+     "max": 47.39990234375
+    },
+    "echoRtt": {
+     "n": 11,
+     "p50": 58,
+     "p95": 88.5,
+     "max": 91
+    },
+    "adjusted_minus_half_echo": {
+     "n": 20,
+     "p50": 13.9000244140625,
+     "p95": 18.30504150390625,
+     "max": 18.39990234375
+    },
+    "samples": [
+     23,
+     43.699951171875,
+     40.89990234375,
+     44.699951171875,
+     47.39990234375,
+     16.5,
+     42.699951171875,
+     44.39990234375,
+     44.89990234375,
+     47.300048828125,
+     43.10009765625,
+     16.89990234375,
+     14.800048828125,
+     40.5,
+     45.60009765625,
+     38.5,
+     40.5,
+     14.800048828125,
+     46.300048828125,
+     43.800048828125
+    ],
+    "pollSleepMs": 1,
+    "note": "adjusted = raw - p50(echo RTT)/2 (one-way host->Mac terminal path); host loop adds up to one timer tick (~1-16 ms) not subtracted"
+   }
+  }
+ }
+}

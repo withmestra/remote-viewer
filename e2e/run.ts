@@ -29,7 +29,7 @@ function accessUnits(file: string) {
 }
 const FPS = 30;
 const stream = (size: string) => {
-  const f = `.scratch/page-${size}.h264`;
+  const f = size.endsWith('.h264') ? size : `.scratch/page-${size}.h264`;
   if (!existsSync(f)) execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=${FPS}:duration=4`, '-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-crf', '30',
   '-x264-params', `aud=1:repeat-headers=1:keyint=${FPS * 2}:min-keyint=${FPS * 2}:scenecut=0:bframes=0`, '-f', 'h264', f]);
   return accessUnits(f);
@@ -41,7 +41,7 @@ const aus = (size: string) => (STREAMS[size] ??= stream(size));
 // ---- one rig: a fake host, and the page served beside it with the real headers and a config naming only that host
 const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 interface Rig { host: FakeHost; base: string; cfg: any; close(): Promise<void>; pump: { stop: boolean }; requests: string[]; }
-async function rig(o: { dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean; size?: string } = {}): Promise<Rig> {
+async function rig(o: { dist?: string; configFails?: boolean; relays?: string[]; pump?: boolean; size?: string; maxFrames?: number } = {}): Promise<Rig> {
   const AUS = aus(o.size ?? SIZE);
   const host = await new FakeHost().ready(); host.greedyH265 = false; host.frame = { data: AUS[0]!.data, key: true, pts: 0 };
   const dist = o.dist ?? THEME_DIR;
@@ -65,7 +65,7 @@ async function rig(o: { dist?: string; configFails?: boolean; relays?: string[];
   if (o.pump !== false) void (async () => {
     while (!host.live.size && !pump.stop) await new Promise((r) => setTimeout(r, 5));
     const t0 = performance.now();
-    for (let n = 0; !pump.stop; n++) {
+    for (let n = 0; !pump.stop && n < (o.maxFrames ?? Infinity); n++) {
       const wait = t0 + (n * 1000) / FPS - performance.now(); if (wait > 1) await new Promise((r) => setTimeout(r, wait - 1));
       const au = AUS[n % AUS.length]!; host.pushVideo('h264s', [{ data: au.data, key: au.key, pts: n }]);
     }
@@ -184,6 +184,18 @@ if (MODE === 'shots') {
   }
   const q = (k: number, f: number) => { const a = rows.map((x) => x[k]!).sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(a.length * f))]!.toFixed(0); };
   console.log(`runs ${N}  first frame p50 ${q(0, .5)} ms  p95 ${q(0, .95)} ms  | first paint p50 ${q(3, .5)} ms | DOMContentLoaded p50 ${q(1, .5)} ms | html responseEnd p50 ${q(2, .5)} ms`);
+} else if (MODE === 'lag') {
+  // Does the browser decoder hold frames back? Send exactly K frames at 30 fps (key first), stop, and count how many were drawn.
+  // A stream whose SPS declares no reordering (x264 zerolatency) against one with no VUI at all (a hardware/Media Foundation style SPS).
+  const K = 30;
+  for (const [label, file] of [['SPS declares no reordering (x264 zerolatency)', '.scratch/x-aud.h264'], ['SPS has no VUI at all (hardware-encoder style)', '.scratch/page-vt.h264']] as const) {
+    const r = await rig({ size: file, maxFrames: K }); const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); const p = await ctx.newPage();
+    await p.addInitScript(() => { (window as any).__draws = 0; const o = CanvasRenderingContext2D.prototype.drawImage; (CanvasRenderingContext2D.prototype as any).drawImage = function (...a: any[]) { (window as any).__draws++; return (o as any).apply(this, a); }; });
+    await p.goto(r.base + '#' + frag(r, { mode: 'view' })); await waitFrame(p); await p.waitForTimeout(2500);
+    const draws = await p.evaluate(() => (window as any).__draws as number);
+    console.log(`${label}: sent ${K}, drawn ${draws}, held back ${K - draws}`);
+    await ctx.close(); await r.close();
+  }
 } else if (MODE === 'click') {
   // Where a click lands on the screen, for a landscape and a portrait screen, fitted and full screen: the canvas box must be exactly the picture.
   for (const size of ['1280x720', '720x1280']) for (const [w, h] of [[1280, 800], [390, 780]]) {

@@ -128,3 +128,24 @@ describe('watchdog tick (recovery without any frame arriving)', () => {
   });
 });
 
+
+describe('codec behaviour with a host that has its own H.264 encoder', () => {
+  it('switches codec mid-session at the next key frame: the old decoder is closed and a new one configured, deltas of the new codec wait for a key', async () => {
+    const { d, p } = setup();
+    p.push({ h264s: { frames: [frame(true)] } }); await flush();
+    p.push({ vp9s: { frames: [frame(false)] } }); await flush(); // a delta of a new codec cannot start it
+    expect(d.created).toHaveLength(1);
+    p.push({ vp9s: { frames: [frame(true)] } }); await flush();
+    expect(d.created).toHaveLength(2);
+    expect(d.created[0]!.state).toBe('closed');
+    expect(d.created[1]!.config).toMatchObject({ codec: 'vp09.00.41.08', optimizeForLatency: true });
+    p.push({ h264s: { frames: [frame(true)] } }); await flush();
+    expect(d.created[2]!.config).toMatchObject({ codec: 'avc1.640033', optimizeForLatency: true });
+  });
+  it('every decoder is configured with optimizeForLatency and H.264 Annex B has no description', async () => {
+    const { d, p } = setup();
+    p.push({ h264s: { frames: [frame(true)] } }); p.push({ vp9s: { frames: [frame(true)] } }); await flush();
+    for (const c of d.created) expect(c.config).toMatchObject({ optimizeForLatency: true });
+    expect((d.created[0]!.config as { description?: unknown }).description).toBeUndefined();
+  });
+});

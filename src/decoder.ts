@@ -54,9 +54,6 @@ export class VideoPipeline {
   constructor(private deps: DecoderDeps, private support: CodecSupport,
     private hooks: { requestRefresh(): void; onFrame(s: FrameStat): void; onFatal(e: ViewerError): void; onPaint?(): void }) {}
 
-  /** Create and configure the decoder for the preferred codec before any frame arrives. */
-  prewarm(): void { if (!this.decoder && !this.closed && this.support.supported[0]) this.reset(this.support.supported[0]); }
-
   /**
    * Timer-driven recovery, called about twice a second by the session. Everything else here reacts to a frame
    * arriving, so when the host goes quiet while we wait for a key frame (a static screen after a freeze) nothing
@@ -73,6 +70,9 @@ export class VideoPipeline {
     for (const a of this.arrival.values()) if (a.t < oldest) oldest = a.t;
     if (oldest !== Infinity && now - oldest >= DECODER_HANG_MS) this.onDecoderError();
   }
+
+  /** Create and configure the decoder for the preferred codec before any frame arrives. */
+  prewarm(): void { if (!this.decoder && !this.closed && this.support.supported[0]) this.reset(this.support.supported[0]); }
 
   /** Feed one VideoFrame message. */
   push(vf: hbb.IVideoFrame): void {
