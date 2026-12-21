@@ -35,9 +35,17 @@ export interface HandshakeResult { stream: WsStream; peerInfo: hbb.IPeerInfo; co
 const VERSION = '1.5.5';
 export const CLIENT_NAME = 'remote-viewer';
 
+/** The one word after `Access refused: ` from a host that gives reasons (docs/refusal-reasons.md in the host); undefined from an older host or anything else. */
+export function refusalReason(text: string): string | undefined {
+  return /^Access refused: ([a-z]{1,24})$/.exec(text.trim())?.[1];
+}
+
 export function mapLoginError(text: string, kind: 'password' | 'ticket' = 'password'): ViewerError {
-  // The screen gives one answer for every ticket failure (expired, used, wrong screen, bad signature): it never says which.
-  if (kind === 'ticket' && /refused|ticket|expired|denied/i.test(text)) return new ViewerError('TICKET_REFUSED', 'the screen refused this session ticket');
+  // An older screen gives one answer for every ticket failure (expired, used, wrong screen, bad signature): it never says which. A newer one adds a word.
+  if (kind === 'ticket' && /refused|ticket|expired|denied/i.test(text)) {
+    const reason = refusalReason(text);
+    return new ViewerError('TICKET_REFUSED', reason ? `the screen refused this session ticket: ${reason}` : 'the screen refused this session ticket', false, reason);
+  }
   if (/wrong password|too many|password/i.test(text)) return new ViewerError('LOGIN_FAILED', 'the host rejected the credential');
   if (/permission/i.test(text)) return new ViewerError('NO_PERMISSION', `host refused: ${text}`);
   return new ViewerError('REFUSED', `host refused: ${text}`);

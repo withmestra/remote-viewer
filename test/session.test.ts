@@ -80,6 +80,18 @@ describe('connect against the fake host', () => {
     await expect(connect(o)).rejects.toMatchObject({ code: 'TICKET_REFUSED', retryable: false });
     expect(host.loginCount).toBe(2);
   });
+  it('a screen that gives a reason: it reaches the caller, and the ticket is still not retried', async () => {
+    host.loginRefusal = 'Access refused: nouser';
+    const o = opts({ password: undefined, ticket: mint(), reconnect: { maxAttempts: 5 }, sleep: async () => {} });
+    await expect(connect(o)).rejects.toMatchObject({ code: 'TICKET_REFUSED', retryable: false, reason: 'nouser' });
+    expect(host.loginCount).toBe(1);
+  });
+  it('an older screen gives no reason; text that is not one word is no reason', async () => {
+    for (const text of ['Access refused', 'Access refused: two words', 'Access refused: <script>', 'Access refused: ' + 'a'.repeat(40)]) {
+      host.loginRefusal = text;
+      await expect(connect(opts({ password: undefined, ticket: mint() }))).rejects.toMatchObject({ code: 'TICKET_REFUSED', reason: undefined });
+    }
+  });
   it('a ticket the viewer cannot read -> TICKET_INVALID before anything touches the network', async () => {
     const o = opts({ password: undefined, ticket: 'not-a-ticket' });
     await expect(connect(o)).rejects.toMatchObject({ code: 'TICKET_INVALID' });
