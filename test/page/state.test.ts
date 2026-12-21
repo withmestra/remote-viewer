@@ -106,6 +106,23 @@ describe('refusal wording', () => {
     expect(t('refused')).toMatch(/refused the session/); expect(t('declined')).not.toMatch(/Don't allow/);
     expect(t('refused')).not.toMatch(/^This link has been used/);
   });
+  const refusal = (word?: string) => view({ ...initial(), phase: 'failed', failure: 'refused', refusal: word }, W).card!;
+  it.each(['used', 'expired', 'clock', 'screen', 'invalid', 'hold', 'busy', 'nouser', 'noplayer', 'nonotice', 'ended'])('refusal word %s has its own plain title and no code', (w) => {
+    const c = refusal(w);
+    expect(c.title).not.toMatch(/refused the session/); expect(c.text).toMatch(/\S/); expect(c.code).toBeUndefined(); expect(c.actions).toContain('back');
+    expect(`${c.title} ${c.text}`).not.toMatch(/R-\d|nouser|noplayer|nonotice/);
+  });
+  it('nobody signed in says so and says what to do', () => {
+    const c = refusal('nouser'); expect(c.title).toBe("Nobody is signed in at the screen's PC"); expect(c.text).toMatch(/Sign in at the PC/);
+  });
+  it('a used link does not blame the screen being on hold, and a held screen does not blame the link', () => {
+    expect(refusal('used').text).not.toMatch(/hold/); expect(refusal('hold').text).not.toMatch(/link/);
+  });
+  it.each([undefined, 'whatever'])('no word or an unknown word (%s) keeps the catch-all, says the cause is unknown, lists nobody signed in, and keeps a support code', (w) => {
+    const c = refusal(w);
+    expect(c.title).toBe('The screen refused the session'); expect(c.text).toMatch(/didn't say why/); expect(c.text).toMatch(/nobody is signed in/);
+    expect(c.text).toMatch(/already used/); expect(c.text).toMatch(/on hold/); expect(c.code).toBe(w ? 'Code R-203 · whatever' : 'Code R-203');
+  });
   it('shows the reason the screen gave when it closed the session', () => {
     expect(view({ ...initial(), phase: 'ended', ending: 'screen', reason: 'Closed by operator' }, W).card?.text).toContain('Closed by operator');
   });

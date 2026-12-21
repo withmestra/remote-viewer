@@ -20,7 +20,8 @@ export type ViewerErrorCode =
 
 /** Every failure the viewer reports. `message` never contains the credential. */
 export class ViewerError extends Error {
-  constructor(readonly code: ViewerErrorCode, message: string, readonly retryable = false) {
+  /** `reason` is the word a host from the reasons release adds to a refusal (`Access refused: used`); absent from an older host. */
+  constructor(readonly code: ViewerErrorCode, message: string, readonly retryable = false, readonly reason?: string) {
     super(message);
     this.name = 'ViewerError';
   }

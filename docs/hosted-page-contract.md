@@ -108,7 +108,8 @@ archive holds a private address, ssh detail, key file or any name on the operato
 | no fragment after a reload or Back (the fragment was removed on purpose) | "This link has been used": a ticket is single use, so a new session has to be started from the screen's page |
 | ticket's `expires` has passed | "This link has expired" (no connection made) |
 | host key differs | "Stopped: this might not be your screen" (R-201), ticket not sent |
-| host refuses the ticket (used, expired, wrong screen, on hold) | "The screen refused the session" (R-203) |
+| host refuses the ticket and gives a reason (`Access refused: <word>`, below) | the reason's own plain title and instruction, no code |
+| host refuses the ticket and gives no reason, or a word this page does not know | "The screen refused the session" (R-203, with the word when there is one): says the cause is unknown and lists the likely ones, nobody signed in at the PC first |
 | the screen refused permission | "The screen did not allow it" |
 | `approval` wait runs out | "Nobody answered at the screen" |
 | host or relay unreachable / offline | "The screen didn't answer" (R-104) |
@@ -118,6 +119,26 @@ archive holds a private address, ssh detail, key file or any name on the operato
 | the signature, origin or ticket binding fails | "Stopped: this link can't be trusted" (R-204), nothing connected |
 | the connection drops mid-session | "The connection was lost" (R-310). A ticket cannot be reused, so there is no silent reconnect |
 | `VideoDecoder`/WebCodecs missing | "This browser can't show the picture" |
+
+### Refusal reasons
+
+A host refuses a login with `LoginResponse.error` = `Access refused`, and a host that gives reasons adds one lower-case word: `Access refused: nouser`. The viewer reads it as
+`ViewerError.reason` (only `^Access refused: [a-z]{1,24}$`; anything else is no reason) on a `TICKET_REFUSED`; an older host's bare text gives none, and an older viewer still
+sees "refused". The host's own list is `docs/refusal-reasons.md` in the host repository; the page's table is `REFUSALS` in `page/src/state.ts`.
+
+| Word | The page says |
+| --- | --- |
+| `used` | This link has already been used |
+| `expired` | This link has expired |
+| `clock` | The screen's clock is behind |
+| `screen` | This link is for a different screen |
+| `invalid` | The screen doesn't accept this link |
+| `hold` | This screen is on hold |
+| `busy` | The screen has too many links waiting |
+| `nouser` | Nobody is signed in at the screen's PC |
+| `noplayer` | The screen's Mestra Player isn't answering |
+| `nonotice` | The screen couldn't show its notice |
+| `ended` | The session ended as it started |
 
 ## 6. Test vectors
 

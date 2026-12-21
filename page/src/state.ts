@@ -37,6 +37,8 @@ export interface Model {
   idleLeft?: number;
   hint: boolean; endConfirm: boolean; licences: boolean; fullscreen: boolean; actual: boolean;
   ending?: Ending; failure?: Failure;
+  /** The word the screen gave for refusing the session (`used`, `nouser`, ...), when it gave one. */
+  refusal?: string;
   /** Support code and clock time for errors. */
   code?: string; at?: string; summary?: string;
   idleSeconds?: number; limitSeconds?: number;
@@ -73,6 +75,30 @@ export const spanText = (s?: number) => (s === undefined ? 'a while' : s >= 60 ?
 
 /** How long nothing has happened, in whole minutes once it is a minute or more. */
 const quiet = (m: Model) => { const s = m.idleSeconds === undefined || m.idleLeft === undefined ? undefined : m.idleSeconds - m.idleLeft; return s === undefined ? 'a while' : s >= 60 ? spanText(Math.floor(s / 60) * 60) : spanText(Math.floor(s)); };
+/** Why a screen refused a session, by the word its host sends (the host's docs/refusal-reasons.md). Known words give plain words and no code. */
+const REFUSALS: Record<string, { title: string; text: string }> = {
+  used: { title: 'This link has already been used', text: "Each link opens one session, once. Start a new session from the screen's page." },
+  expired: { title: 'This link has expired', text: "Links only work for a few minutes after they are made. Start a new session from the screen's page." },
+  clock: { title: "The screen's clock is behind", text: "By the screen's own clock this link isn't valid yet. Wait a minute and start a new session from the screen's page. If it happens again, tell support: the PC's date or time may be wrong." },
+  screen: { title: 'This link is for a different screen', text: "Start a new session from the page of the screen you want to open." },
+  invalid: { title: "The screen doesn't accept this link", text: "It isn't a link this screen trusts, or it was changed on the way. Start a new session from the screen's page." },
+  hold: { title: 'This screen is on hold', text: 'Remote sessions are switched off for it right now, so nothing was shown to you. Ask whoever looks after the screen, or try again later.' },
+  busy: { title: 'The screen has too many links waiting', text: "Many sessions were started and not opened. Wait a few minutes, then start a new one from the screen's page." },
+  nouser: { title: "Nobody is signed in at the screen's PC", text: "A session needs someone signed in to Windows there, and the PC is at its sign-in screen. Sign in at the PC, or restart it so it signs in by itself, then start a new session from the screen's page." },
+  noplayer: { title: "The screen's Mestra Player isn't answering", text: "The PC is on, but the Player on it isn't running or hasn't answered. Wait a minute and try again. If it keeps happening, restart the Player or the PC." },
+  nonotice: { title: "The screen couldn't show its notice", text: "A screen must show that a session is open, and this one couldn't, so it refused. Check someone is signed in at the PC and the display is on, then start a new session from the screen's page." },
+  ended: { title: 'The session ended as it started', text: "Something at the screen ended it before you saw a picture. Start a new session from the screen's page." },
+};
+/** A screen that did not say why (an older host) or said a word this page doesn't know: the causes it could be, the likeliest first. */
+function refusedText(reason?: string) {
+  const known = reason ? REFUSALS[reason] : undefined;
+  if (known) return known;
+  return {
+    title: 'The screen refused the session',
+    text: "The screen didn't say why. The usual causes: nobody is signed in at its PC; the link was already used or has expired; the link is for another screen; the screen is on hold; or the screen is running older software that gives no reason. Check the PC first, then start a new session from the screen's page.",
+    code: reason ? `R-203 · ${reason}` : 'R-203',
+  };
+}
 const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string; back?: boolean; support?: boolean; code?: string }> = {
   declined: () => ({ title: 'The screen did not allow it', text: 'The screen refused permission, so nothing was shown to you. If someone was meant to approve it, ask them to try again.' }),
   noanswer: (m) => ({ title: 'Nobody answered at the screen', text: `The screen asked for ${spanText(m.approvalTotal ?? 60)} and nobody pressed Allow. Ask someone on site to stand by, then try again.` }),
@@ -81,7 +107,7 @@ const ERR: Record<Failure, (m: Model, w: Words) => { title: string; text: string
   identity: () => ({ title: 'Stopped: this might not be your screen', text: "The screen that answered couldn't prove it is yours, so nothing was connected and nothing was sent. Please tell support.", support: true, code: 'R-201' }),
   untrusted: () => ({ title: "Stopped: this link can't be trusted", text: "The link's details aren't signed by the service, or they don't match this page or this ticket, so nothing was connected and nothing was sent. Start a new session from the screen's page.", code: 'R-204' }),
   unsigned: () => ({ title: "This link isn't signed", text: "This page only opens signed links, and nothing was connected. Start a new session from the screen's page.", code: 'R-205' }),
-  refused: () => ({ title: 'The screen refused the session', text: "The usual reason is a link that was already used: each link opens one session, once. It can also be refused when the screen is on hold or expects another person. Start a new session from the screen's page.", code: 'R-203' }),
+  refused: (m) => refusedText(m.refusal),
   nopicture: () => ({ title: 'No picture arrived', text: 'The screen accepted the session but sent no picture, so it was ended. Try again from the screen’s page.', code: 'R-311' }),
   used: () => ({ title: 'This link has been used', text: "Each link opens one session, once, so reloading this page can't bring the session back. Start a new session from the screen's page." }),
   expired: () => ({ title: 'This link has expired', text: "Links only work for a few minutes after they are made. Start a new session from the screen's page." }),

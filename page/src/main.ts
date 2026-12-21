@@ -169,6 +169,7 @@ async function start(text: string, first: boolean) {
     if (!mine()) return;
     window.clearInterval(timer);
     if (userEnded || mySignal.aborted) return;
+    m.refusal = (err as ViewerError).reason;
     return fail(mapFailure(err as ViewerError));
   }
   // Cancel (or a newer link) came while the login was in flight: the session that just opened is closed at once.
